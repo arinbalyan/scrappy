@@ -18,7 +18,8 @@ are specified in
 openspec/specs/source-registry/spec.md.
 
 Manifests may optionally declare request_template, field_aliases, selectors,
-and parser_options. These fields are unset in the bundled
+parser_options, seeds, health_detail, and provenance. These fields are unset
+in the bundled
 src/sources/manifests/feeds_api/remoteok.toml and in older custom manifests,
 which keep loading. src/sources/adapter.rs uses the manifest plus runtime
 slug, credential, and query substitutions to build a validated
@@ -37,6 +38,40 @@ supporting files. Each manifest must have a behavior document in
 registered fixture set must contain the six canonical files listed in
 `tests/fixtures/README.md`. Manifests may name credentials but must never carry
 a credential value or secret.
+
+## Optional metadata schema
+
+All fields below are optional and default to empty. Version one remains the
+only accepted schema version. Rationale and endpoint tables belong in
+`documentation/scrapers/<source_id>.md`.
+
+- `[[seeds]]` holds an ordered list with optional `id`, `slug`, `host`,
+  `tenant`, `site`, `facets`, `request`, and `request_options` values. A seed
+  must affect the request. `facets` is a map of lowercase names to values.
+  `request_options` accepts `method`, `headers`, and `body`, using the same
+  shape as top-level `request_options`.
+- `[health_detail]` accepts a closed `reason` and an optional `evidence` path.
+  Reasons are `verified`, `route_repair`, `parser_repair`, `credential_only`,
+  `challenge`, `environment_only`, and `unredeemable`. Each reason is limited
+  to compatible `Health` values. `challenge` requires `blocked` health; a
+  `working` source cannot declare it.
+- `[provenance]` accepts optional `observed`, `method`, and `evidence` fields.
+  `observed` is an ISO 8601 date. Both `evidence` paths must start with
+  `documentation/`, stay inside it, name an existing file, and avoid `..`.
+- Seed values reject whitespace, braces, path separators, query delimiters,
+  `scheme:` prefixes, at signs, colons, and traversal sequences. Diagnostics
+  name the field without echoing the value.
+
+## Seed precedence
+
+The first declared seed is the default. A seed value overrides a legacy
+default for the same field. A legacy default fills a field the seed omits. A
+seed `request` replaces the manifest `request` only for that seed, and seed
+headers win when a header name appears in both sets. Derived parser `accept`
+headers are applied before seed overrides. Composite rendering, placeholder
+checks, policy checks, and pagination detection operate on the effective
+request after merging. The adapter applies these rules in a later slice;
+phase one only declares and validates the fields.
 
 ## Hardening fields
 

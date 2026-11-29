@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Arin Balyan
-// Last modified: 2026-11-27
+// Last modified: 2026-11-29
 
 //! Offline parity checks for the bundled source registry.
 //!
@@ -14,7 +14,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use scrappy::sources::manifest::{Family, Health, Manifest};
+use scrappy::sources::manifest::{Family, Health, HealthReason, Manifest, Seed, parse};
 use scrappy::sources::registry::{self, Registry};
 
 const FIXTURE_FILES: [&str; 6] = [
@@ -185,4 +185,120 @@ fn manifests_declare_no_credential_value_or_secret() {
         let text = fs::read_to_string(&path).expect("manifest is readable");
         assert_no_secret(&path, &text);
     }
+}
+
+const META_BASE: &str = r#"
+version = 1
+id = "metadata-sample"
+name = "Metadata Sample"
+family = "feeds_api"
+health = "working"
+request = "https://example.test/jobs"
+parser = "json"
+fetcher = "plain"
+pagination = "none"
+profile = "none"
+requires_js = false
+requests_per_minute = 30
+max_concurrency = 2
+robots = "allow"
+attribution = "Example"
+fixtures = ["metadata-sample"]
+"#;
+
+fn parse_metadata(extra: &str) -> Result<Manifest, scrappy::sources::manifest::ManifestError> {
+    parse(&format!("{META_BASE}\n{extra}"))
+}
+
+#[test]
+fn optional_metadata_is_absent_by_default() {
+    let manifest = parse_metadata("").expect("plain manifest");
+    assert_eq!(manifest.seeds, [] as [Seed; 0]);
+    assert!(manifest.health_detail.is_none());
+    assert!(manifest.provenance.is_none());
+    assert_eq!(manifest.version, 1);
+}
+
+#[test]
+fn composite_seed_and_metadata_validate() {
+    let extra = concat!(
+        "[[seeds]]\nid = \"primary\"\nhost = \"boards.example.test\"\n",
+        "[seeds.facets]\ndepartment = \"engineering\"\n",
+        "[health_detail]\nreason = \"verified\"\n",
+        "evidence = \"documentation/scrapers/greenhouse.md\"\n",
+        "[provenance]\nobserved = \"2026-11-29\"\nmethod = \"offline fixture\"\n",
+    );
+    let manifest = parse_metadata(extra).expect("seeded manifest");
+    assert_eq!(
+        manifest.seeds[0].host.as_deref(),
+        Some("boards.example.test")
+    );
+    assert_eq!(
+        manifest.health_detail.as_ref().map(|detail| detail.reason),
+        Some(HealthReason::Verified)
+    );
+    assert!(manifest.provenance.is_some());
+}
+
+#[test]
+fn unsafe_seed_host_is_rejected() {
+    for host in ["example.test/../evil", "https://example.test", "bad host"] {
+        let extra = format!("[[seeds]]\nhost = \"{host}\"\n");
+        let error = parse_metadata(&extra).unwrap_err();
+        assert!(
+            error.message.contains("unsafe seed 0 host"),
+            "{}",
+            error.message
+        );
+        assert!(!error.message.contains(host), "seed value was echoed");
+    }
+}
+
+#[test]
+fn escaping_evidence_path_is_rejected() {
+    let extra = "[provenance]\nevidence = \"../outside.md\"\n";
+    let error = parse_metadata(extra).unwrap_err();
+    assert!(
+        error.message.contains("unsafe provenance evidence"),
+        "{}",
+        error.message
+    );
+
+    let detail = "[health_detail]\nreason = \"verified\"\nevidence = \"../outside.md\"\n";
+    let error = parse_metadata(detail).unwrap_err();
+    assert!(
+        error.message.contains("unsafe health_detail evidence"),
+        "{}",
+        error.message
+    );
+
+    let missing = concat!(
+        "[provenance]\nevidence = ",
+        "\"documentation/scrapers/no-such-source.md\"\n"
+    );
+    let error = parse_metadata(missing).unwrap_err();
+    assert!(
+        error.message.contains("missing provenance evidence path"),
+        "{}",
+        error.message
+    );
+}
+
+#[test]
+fn incompatible_health_reason_is_rejected() {
+    let extra = "[health_detail]\nreason = \"challenge\"\n";
+    let error = parse_metadata(extra).unwrap_err();
+    assert!(
+        error.message.contains("health_detail incompatible"),
+        "{}",
+        error.message
+    );
+
+    let blocked = META_BASE.replace("health = \"working\"", "health = \"blocked\"");
+    let extra = format!("{blocked}\n[health_detail]\nreason = \"challenge\"\n");
+    let manifest = parse(&extra).expect("challenged blocked source");
+    assert_eq!(
+        manifest.health_detail.as_ref().map(|detail| detail.reason),
+        Some(HealthReason::Challenge)
+    );
 }

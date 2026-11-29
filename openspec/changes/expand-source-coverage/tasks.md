@@ -4,9 +4,9 @@ Every Rust task MUST load `.codex/skills/ms-rust/SKILL.md` and the applicable gu
 
 ## 1. Manifest schema and validation
 
-- [ ] 1.1 Add optional `Seed`, `HealthReason`, `health_detail`, and `provenance` types to `src/sources/manifest.rs` with `#[serde(default)]`, `Default` entries, and version one retained; verify `cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked` passes.
-- [ ] 1.2 Validate seed fields, closed health reasons against declared health, and provenance evidence paths under `documentation/`; verify new negative cases in `tests/source_registry_contract.rs` fail unsafe host, escape, and incompatible reason inputs.
-- [ ] 1.3 Document the schema fields and precedence rule in `documentation/013-source-registry.md`; verify docs parity passes with `cargo test --locked docs_parity`.
+- [x] 1.1 Add optional `Seed`, `HealthReason`, `health_detail`, and `provenance` types to `src/sources/manifest.rs` with `#[serde(default)]`, `Default` entries, and version one retained; verify `cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked` passes.
+- [x] 1.2 Validate seed fields, closed health reasons against declared health, and provenance evidence paths under `documentation/`; verify new negative cases in `tests/source_registry_contract.rs` fail unsafe host, escape, and incompatible reason inputs.
+- [x] 1.3 Document the schema fields and precedence rule in `documentation/013-source-registry.md`; verify docs parity passes with `cargo test --locked docs_parity`.
 
 ## 2. Composite seed rendering and pagination
 

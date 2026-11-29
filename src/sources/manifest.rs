@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Arin Balyan
-// Last modified: 2026-11-27
+// Last modified: 2026-11-29
 
 //! Versioned source manifest schema.
 //!
@@ -19,6 +19,12 @@ pub const MANIFEST_VERSION: u32 = 1;
 
 /// Maximum number of aliases or selector rules accepted in a manifest.
 pub const MAX_MAPPING_ENTRIES: usize = 64;
+
+/// Maximum number of seeds accepted in a manifest.
+pub const MAX_SEEDS: usize = 64;
+
+/// Maximum length of a seed value or provenance field.
+pub const MAX_SEED_VALUE_LENGTH: usize = 256;
 
 /// Adapter family that controls how a source is loaded and fetched.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,6 +58,41 @@ pub enum Health {
     RequiresSlug,
     /// Source needs a browser to render.
     BrowserOnly,
+}
+
+/// Reason recorded for a manifest health state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HealthReason {
+    /// Public response confirmed a working route.
+    Verified,
+    /// Route or field mapping needs repair.
+    RouteRepair,
+    /// Parser needs an upgrade for this response.
+    ParserRepair,
+    /// Access needs a credential.
+    CredentialOnly,
+    /// A challenge blocks unauthenticated access.
+    Challenge,
+    /// Private tenant or role access is required.
+    EnvironmentOnly,
+    /// The public endpoint no longer serves jobs.
+    Unredeemable,
+}
+
+impl HealthReason {
+    /// Return the health states compatible with this reason.
+    #[must_use]
+    pub const fn compatible(self) -> &'static [Health] {
+        match self {
+            Self::Verified => &[Health::Working, Health::RequiresSlug, Health::BrowserOnly],
+            Self::RouteRepair | Self::ParserRepair => &[Health::Stale, Health::RequiresSlug],
+            Self::CredentialOnly => &[Health::Keyed, Health::Blocked],
+            Self::Challenge => &[Health::Blocked],
+            Self::EnvironmentOnly => &[Health::Keyed, Health::Blocked, Health::Stale],
+            Self::Unredeemable => &[Health::Blocked, Health::Stale],
+        }
+    }
 }
 
 /// Error produced when a manifest is invalid.
@@ -109,6 +150,68 @@ pub struct RequestOptions {
     /// Request body template with the same placeholders as `request`.
     #[serde(default)]
     pub body: Option<String>,
+}
+
+/// One ordered entry in a composite seed set.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Seed {
+    /// Stable identifier for this seed.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// Slug substituted into the request.
+    #[serde(default)]
+    pub slug: Option<String>,
+    /// Host substituted into the request.
+    #[serde(default)]
+    pub host: Option<String>,
+    /// Tenant substituted into the request.
+    #[serde(default)]
+    pub tenant: Option<String>,
+    /// Career site substituted into the request.
+    #[serde(default)]
+    pub site: Option<String>,
+    /// Facet values substituted into the request.
+    #[serde(default)]
+    pub facets: BTreeMap<String, String>,
+    /// Request template used only for this seed.
+    #[serde(default)]
+    pub request: Option<String>,
+    /// Method, headers, and body used only for this seed.
+    #[serde(default)]
+    pub request_options: Option<RequestOptions>,
+}
+
+/// Reason and evidence for a declared health state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HealthDetail {
+    /// Closed reason compatible with the manifest health.
+    pub reason: HealthReason,
+    /// Optional evidence path under documentation/.
+    #[serde(default)]
+    pub evidence: Option<String>,
+}
+
+impl Default for HealthDetail {
+    fn default() -> Self {
+        Self {
+            reason: HealthReason::Verified,
+            evidence: None,
+        }
+    }
+}
+
+/// Observation metadata for a manifest entry.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Provenance {
+    /// ISO 8601 date of the observation.
+    #[serde(default)]
+    pub observed: Option<String>,
+    /// Method used for the observation.
+    #[serde(default)]
+    pub method: Option<String>,
+    /// Optional evidence path under documentation/.
+    #[serde(default)]
+    pub evidence: Option<String>,
 }
 
 /// Embedded JSON extraction settings for HTML responses.
@@ -248,6 +351,15 @@ pub struct Manifest {
     /// Fixture identifiers used by offline tests.
     #[serde(default)]
     pub fixtures: Vec<String>,
+    /// Ordered composite seed entries.
+    #[serde(default)]
+    pub seeds: Vec<Seed>,
+    /// Reason and evidence for the declared health.
+    #[serde(default)]
+    pub health_detail: Option<HealthDetail>,
+    /// Observation metadata for this manifest.
+    #[serde(default)]
+    pub provenance: Option<Provenance>,
 }
 
 impl Default for Manifest {
@@ -283,6 +395,9 @@ impl Default for Manifest {
             request_budget: None,
             retry_post: false,
             fixtures: Vec::new(),
+            seeds: Vec::new(),
+            health_detail: None,
+            provenance: None,
         }
     }
 }
@@ -423,7 +538,192 @@ pub fn validate(manifest: &Manifest) -> Result<(), ManifestError> {
             ),
         });
     }
+    validate_metadata(manifest)?;
     validate_adapter_fields(manifest)
+}
+
+fn validate_metadata(manifest: &Manifest) -> Result<(), ManifestError> {
+    if manifest.seeds.len() > MAX_SEEDS {
+        return Err(ManifestError {
+            message: format!("manifest {} has too many seeds", manifest.id),
+        });
+    }
+    for (index, seed) in manifest.seeds.iter().enumerate() {
+        validate_seed(manifest, seed, index)?;
+    }
+    if let Some(detail) = &manifest.health_detail {
+        if !detail.reason.compatible().contains(&manifest.health) {
+            return Err(ManifestError {
+                message: format!(
+                    "manifest {} has health_detail incompatible with its health",
+                    manifest.id
+                ),
+            });
+        }
+        if let Some(evidence) = &detail.evidence {
+            validate_evidence(manifest, "health_detail", evidence)?;
+        }
+    }
+    if let Some(provenance) = &manifest.provenance {
+        for (field, value) in [
+            ("observed", &provenance.observed),
+            ("method", &provenance.method),
+        ] {
+            if let Some(value) = value
+                && (value.trim().is_empty() || value.len() > MAX_SEED_VALUE_LENGTH)
+            {
+                return Err(ManifestError {
+                    message: format!("manifest {} has an invalid provenance {field}", manifest.id),
+                });
+            }
+        }
+        if let Some(evidence) = &provenance.evidence {
+            validate_evidence(manifest, "provenance", evidence)?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_seed(manifest: &Manifest, seed: &Seed, index: usize) -> Result<(), ManifestError> {
+    let label = format!("seed {index}");
+    let fields = [
+        ("id", &seed.id),
+        ("slug", &seed.slug),
+        ("host", &seed.host),
+        ("tenant", &seed.tenant),
+        ("site", &seed.site),
+    ];
+    for (name, value) in fields {
+        if let Some(value) = value {
+            validate_seed_value(manifest, &label, name, value)?;
+        }
+    }
+    for (name, value) in &seed.facets {
+        if name.trim().is_empty()
+            || !name
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+        {
+            return Err(ManifestError {
+                message: format!("manifest {} has an invalid {label} facet name", manifest.id),
+            });
+        }
+        validate_seed_value(manifest, &label, "facet", value)?;
+    }
+    if seed.id.is_none()
+        && seed.slug.is_none()
+        && seed.host.is_none()
+        && seed.tenant.is_none()
+        && seed.site.is_none()
+        && seed.facets.is_empty()
+        && seed.request.is_none()
+        && seed.request_options.is_none()
+    {
+        return Err(ManifestError {
+            message: format!("manifest {} has an empty {label}", manifest.id),
+        });
+    }
+    if let Some(request) = &seed.request
+        && (request.trim().is_empty() || request.len() > MAX_SEED_VALUE_LENGTH)
+    {
+        return Err(ManifestError {
+            message: format!("manifest {} has an invalid {label} request", manifest.id),
+        });
+    }
+    if let Some(options) = &seed.request_options {
+        for (name, value) in &options.headers {
+            if name.is_empty() || name != &name.to_ascii_lowercase() {
+                return Err(ManifestError {
+                    message: format!(
+                        "manifest {} has an invalid {label} header name",
+                        manifest.id
+                    ),
+                });
+            }
+            if value.trim().is_empty() || value.len() > MAX_SEED_VALUE_LENGTH {
+                return Err(ManifestError {
+                    message: format!("manifest {} has an invalid {label} header", manifest.id),
+                });
+            }
+        }
+        if let Some(body) = &options.body
+            && (body.trim().is_empty() || body.len() > MAX_SEED_VALUE_LENGTH)
+        {
+            return Err(ManifestError {
+                message: format!("manifest {} has an invalid {label} body", manifest.id),
+            });
+        }
+        if let Some(method) = &options.method
+            && !matches!(method.to_ascii_uppercase().as_str(), "GET" | "POST")
+        {
+            return Err(ManifestError {
+                message: format!("manifest {} has an invalid {label} method", manifest.id),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn validate_seed_value(
+    manifest: &Manifest,
+    label: &str,
+    field: &str,
+    value: &str,
+) -> Result<(), ManifestError> {
+    if value.trim().is_empty()
+        || value.len() > MAX_SEED_VALUE_LENGTH
+        || value.bytes().any(|byte| {
+            byte.is_ascii_whitespace()
+                || matches!(
+                    byte,
+                    b'{' | b'}' | b'/' | b'\\' | b'?' | b'&' | b'@' | b':' | b'=' | b'#'
+                )
+        })
+        || value.contains("..")
+        || value.to_ascii_lowercase().contains("scheme:")
+    {
+        return Err(ManifestError {
+            message: format!("manifest {} has an unsafe {label} {field}", manifest.id),
+        });
+    }
+    Ok(())
+}
+
+fn validate_evidence(
+    manifest: &Manifest,
+    field: &str,
+    evidence: &str,
+) -> Result<(), ManifestError> {
+    let path = std::path::Path::new(evidence);
+    let relative = path.strip_prefix("documentation/").ok();
+    if relative.is_none_or(|path| path.as_os_str().is_empty())
+        || path.components().any(|part| {
+            matches!(
+                part,
+                std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_)
+            )
+        })
+        || evidence.len() > MAX_SEED_VALUE_LENGTH
+    {
+        return Err(ManifestError {
+            message: format!(
+                "manifest {} has an unsafe {field} evidence path",
+                manifest.id
+            ),
+        });
+    }
+    let root = std::env::var_os("CARGO_MANIFEST_DIR").map_or_default(std::path::PathBuf::from);
+    if !root.as_os_str().is_empty() && !root.join(evidence).is_file() {
+        return Err(ManifestError {
+            message: format!(
+                "manifest {} names a missing {field} evidence path",
+                manifest.id
+            ),
+        });
+    }
+    Ok(())
 }
 
 fn validate_adapter_fields(manifest: &Manifest) -> Result<(), ManifestError> {
@@ -668,5 +968,77 @@ fixtures = ["sample"]
         let text = VALID.replace("pagination = \"none\"", "pagination = \"cursor:url:a..b\"");
         let error = parse(&text).unwrap_err();
         assert!(error.message.contains("cursor url pagination"));
+    }
+
+    #[test]
+    fn parses_optional_metadata_fields() {
+        let seed = "[[seeds]]\nid = \"primary\"\nhost = \"boards.example.test\"\n";
+        let facet = "[seeds.facets]\ndepartment = \"engineering\"\n";
+        let detail = "[health_detail]\nreason = \"verified\"\n";
+        let provenance = "[provenance]\nobserved = \"2026-11-29\"\n";
+        let text = format!("{VALID}\n{seed}\n{facet}\n{detail}\n{provenance}");
+        let manifest = parse(&text).expect("manifest with metadata");
+        assert_eq!(manifest.seeds.len(), 1);
+        assert_eq!(
+            manifest.seeds[0].host.as_deref(),
+            Some("boards.example.test")
+        );
+        assert_eq!(
+            manifest.seeds[0]
+                .facets
+                .get("department")
+                .map(String::as_str),
+            Some("engineering")
+        );
+        assert_eq!(
+            manifest.health_detail.as_ref().map(|detail| detail.reason),
+            Some(HealthReason::Verified)
+        );
+        assert_eq!(
+            manifest
+                .provenance
+                .as_ref()
+                .and_then(|p| p.observed.as_deref()),
+            Some("2026-11-29")
+        );
+        assert_eq!(Manifest::default().version, MANIFEST_VERSION);
+        assert_eq!(Manifest::default().seeds, [] as [Seed; 0]);
+    }
+
+    #[test]
+    fn rejects_unsafe_seed_host() {
+        let text = format!("{VALID}\n[[seeds]]\nhost = \"../evil\"\n");
+        let error = parse(&text).unwrap_err();
+        assert!(
+            error.message.contains("unsafe seed 0 host"),
+            "{}",
+            error.message
+        );
+        assert!(!error.message.contains("../evil"));
+    }
+
+    #[test]
+    fn rejects_unknown_health_reason() {
+        let text = format!("{VALID}\n[health_detail]\nreason = \"invented\"\n");
+        let error = parse(&text).unwrap_err();
+        assert!(error.message.contains("cannot parse manifest"));
+    }
+
+    #[test]
+    fn rejects_incompatible_health_reason() {
+        let text = format!("{VALID}\n[health_detail]\nreason = \"challenge\"\n");
+        let error = parse(&text).unwrap_err();
+        assert!(error.message.contains("incompatible"), "{}", error.message);
+    }
+
+    #[test]
+    fn rejects_escaping_evidence_path() {
+        let text = format!("{VALID}\n[provenance]\nevidence = \"../outside.md\"\n");
+        let error = parse(&text).unwrap_err();
+        assert!(
+            error.message.contains("unsafe provenance evidence"),
+            "{}",
+            error.message
+        );
     }
 }
