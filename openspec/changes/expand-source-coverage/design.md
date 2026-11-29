@@ -102,7 +102,6 @@ Alternative considered: switch the default transport during this change. Rejecte
 - [Seeds can rot] → Require dated evidence in behavior documents and remove empty candidates from defaults.
 - [Parser budgets can truncate valid records] → Surface `partial` and `stop_reason`, and keep defaults unchanged for existing sources.
 - [ms-rust marker drift causes CI failures] → Run fmt, clippy with warnings denied, doc, and parity gates per slice.
-0
 ## Migration Plan
 
 1. Land schema and validation with no manifest changes; existing sources must replay unchanged.
