@@ -131,6 +131,26 @@ These are HTTP status or parse results, not proof that a scraper cannot work.
 
 ## Compare with 2026-11-27
 
+### Relative URL repair re-probe
+
+After the adapter began resolving relative links, a targeted live harvest of
+seven previously stale or challenged sources produced 649 records across five
+sources, with 36 skipped records and no observed email addresses.
+
+| Source | Outcome | Records | Skipped | Requests | Latency ms |
+| --- | --- | --- | --- | --- | --- |
+| internshala | working | 320 | 11 | 8 | 42662 |
+| functionalworks | working | 259 | 0 | 1 | 3481 |
+| builtin | working | 25 | 0 | 1 | 699 |
+| reed | working | 25 | 0 | 1 | 1173 |
+| simplyhired | working | 20 | 0 | 1 | 1543 |
+| freelancercom | stale | 0 | 25 | 1 | 459 |
+| wuzzuf | challenge | 0 | 0 | 1 | 449 |
+
+Freelancercom still skips every project because its live responses omit the
+alias fields the fixture supplies. Wuzzuf still returns HTTP 403. No new
+addresses were observed in these seven sources.
+
 The 2026-11-27 probe used the plain fetcher directly. This probe uses the same
 executor as `scrappy run`, so pagination and retry behavior are included. Record
 counts are not directly comparable because this probe also applies page and

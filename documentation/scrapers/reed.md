@@ -38,5 +38,5 @@ Slugs: none
   output still needs relative-URL resolution outside this manifest scope.
 - 2026-11-29: The shared adapter now resolves relative job URLs against the
   response URL, so Reed relative values become absolute before output
-  validation. Re-probe to confirm live records.
+  validation. The 2026-11-29 live re-probe emitted 25 records.
 - 2026-11-26: Manifest, synthetic fixtures, behavior doc, and offline replay recorded during the Tier 2 B port.

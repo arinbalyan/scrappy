@@ -13,4 +13,4 @@
 ## 3. Verify and review live impact
 
 - [x] 3.1 Run formatting, tests, clippy, OpenSpec validation, and secret and PII checks; confirm all pass
-- [ ] 3.2 Re-probe the stale HTML and Reed sources live and record which sources now emit records in the dated live inventory
+- [x] 3.2 Re-probe the stale HTML and Reed sources live and record which sources now emit records in the dated live inventory

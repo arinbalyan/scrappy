@@ -29,7 +29,8 @@ Slugs: none
 
 ## Break and fix log
 - 2026-11-29: Relative card URLs now resolve to works-hub.com absolute links in
-  emitted records through the shared adapter. Re-probe to confirm live records.
+  emitted records through the shared adapter. The 2026-11-29 live re-probe
+  emitted 259 records.
 - 2026-11-27: The latest live sweep recorded functionalworks in the working
   section with 259 records. Keep the html_static board path when reconciling
   status with that sweep.
