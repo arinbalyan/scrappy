@@ -28,6 +28,8 @@ Slugs: none
 - The page reports 259 roles, but only the first page of cards is rendered without client-side pagination.
 
 ## Break and fix log
+- 2026-11-29: Relative card URLs now resolve to works-hub.com absolute links in
+  emitted records through the shared adapter. Re-probe to confirm live records.
 - 2026-11-27: The latest live sweep recorded functionalworks in the working
   section with 259 records. Keep the html_static board path when reconciling
   status with that sweep.

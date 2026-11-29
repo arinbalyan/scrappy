@@ -3,7 +3,7 @@ id = "reed"
 name = "Reed"
 family = "html_static"
 health = "working"
-request = "https://www.reed.co.uk/jobs?keywords={query:keywords}&location={query:location}&pageno={query:pageno}"
+request = "https://www.reed.co.uk/jobs/{query:slug}?q={query:keywords}&keywords={query:keywords}&pageno={query:pageno}"
 parser = "json"
 fetcher = "plain"
 pagination = "numbered pages with 429 retry backoff"
@@ -29,15 +29,15 @@ names = ["jobDetail.jobTitle"]
 names = ["jobDetail.ouName", "profileName"]
 
 [field_aliases.url]
-names = ["resolvedUrl"]
+names = ["resolvedUrl", "url"]
 
 [field_aliases.location]
 names = ["jobDetail.displayLocationName"]
 
 [field_aliases.description]
-names = ["jobDetail.jobDescription"]
+names = ["jobDetail.jobDescription", "jobDetail.jobDescriptionSnippet"]
 
 [query_defaults]
+slug = "remote-engineer-jobs"
 keywords = "engineer"
-location = "remote"
 pageno = "1"

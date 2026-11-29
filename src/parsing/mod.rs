@@ -190,6 +190,18 @@ fn has_scheme(value: &str) -> bool {
     })
 }
 
+fn is_reference(value: &str) -> bool {
+    let value = value.trim();
+    if value.is_empty() || has_scheme(value) || value.starts_with("//") {
+        return false;
+    }
+    value.starts_with('/')
+        || value.starts_with('?')
+        || value.starts_with('#')
+        || value.starts_with("./")
+        || value.starts_with("../")
+}
+
 fn split_reference(reference: &str) -> (&str, &str) {
     match reference.find(['?', '#']) {
         Some(index) => (&reference[..index], &reference[index..]),
@@ -551,18 +563,29 @@ impl Record {
     }
 
     /// Resolve relative job, apply, and company URLs against a base URL.
+    ///
+    /// Absolute URLs and opaque identifiers are preserved. See
+    /// documentation/006-architecture.md.
     pub fn resolve_relative_urls(&mut self, base: &str) {
-        if let Some(url) = resolve_url(base, &self.url) {
+        if is_reference(&self.url)
+            && let Some(url) = resolve_url(base, &self.url)
+        {
             self.url = url;
         }
-        self.job_url_direct = self
-            .job_url_direct
-            .take()
-            .and_then(|url| resolve_url(base, &url));
-        self.company_url = self
-            .company_url
-            .take()
-            .and_then(|url| resolve_url(base, &url));
+        self.job_url_direct = self.job_url_direct.take().and_then(|url| {
+            if is_reference(&url) {
+                resolve_url(base, &url)
+            } else {
+                Some(url)
+            }
+        });
+        self.company_url = self.company_url.take().and_then(|url| {
+            if is_reference(&url) {
+                resolve_url(base, &url)
+            } else {
+                Some(url)
+            }
+        });
     }
 }
 

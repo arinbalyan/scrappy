@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Arin Balyan
-// Last modified: 2026-11-27
+// Last modified: 2026-11-29
 
 //! Manifest-driven request building and response parsing.
 //!
@@ -252,7 +252,11 @@ pub fn parse_response(
             )));
         }
     };
-    result.map_err(|reason| adapter_error(&reason))
+    let mut records = result.map_err(|reason| adapter_error(&reason))?;
+    for record in &mut records {
+        record.resolve_relative_urls(&response.url);
+    }
+    Ok(records)
 }
 
 fn adapter_error(reason: &str) -> AdapterError {
@@ -393,6 +397,91 @@ pub fn render(template: &str, values: &TemplateValues) -> Result<String, Adapter
 mod tests {
     use super::*;
     use crate::sources::manifest::Family;
+
+    fn html_manifest() -> crate::sources::manifest::Manifest {
+        crate::sources::manifest::parse(
+            r#"
+version = 1
+id = "sample"
+name = "Sample"
+family = "html_static"
+health = "working"
+request = "https://example.test/jobs"
+parser = "html"
+fetcher = "plain"
+pagination = "none"
+profile = "none"
+requires_js = false
+requests_per_minute = 30
+max_concurrency = 2
+robots = "allow"
+attribution = "Example"
+
+[selectors]
+item = ".job"
+title = "span"
+company = "b"
+url = "a.job"
+url_attribute = "href"
+"#,
+        )
+        .expect("manifest parsed")
+    }
+
+    fn json_manifest() -> crate::sources::manifest::Manifest {
+        crate::sources::manifest::parse(
+            r#"
+version = 1
+id = "sample"
+name = "Sample"
+family = "feeds_api"
+health = "working"
+request = "https://example.test/api"
+parser = "json"
+fetcher = "plain"
+pagination = "none"
+profile = "none"
+requires_js = false
+requests_per_minute = 30
+max_concurrency = 2
+robots = "allow"
+attribution = "Example"
+
+[parser_options]
+envelope = ["jobs"]
+"#,
+        )
+        .expect("manifest parsed")
+    }
+
+    #[test]
+    fn resolves_relative_html_job_url() {
+        let body = "<a class='job' href='/jobs/1'><span>Engineer</span><b>Acme</b></a>";
+        let response = Response::new(
+            "https://example.test/jobs",
+            200,
+            BTreeMap::new(),
+            body.as_bytes().to_vec(),
+        )
+        .expect("bounded response");
+        let records = parse_response(&html_manifest(), &response).expect("records parsed");
+        assert_eq!(records[0].url, "https://example.test/jobs/1");
+    }
+
+    #[test]
+    fn resolves_relative_json_job_url_and_keeps_absolute_url() {
+        let body = r#"{"jobs":[{"title":"Engineer","company":"Acme","url":"/jobs/1"},{"title":"Manager","company":"Labs","url":"https://other.test/jobs/2"}]}"#;
+        let response = Response::new(
+            "https://example.test/api",
+            200,
+            BTreeMap::new(),
+            body.as_bytes().to_vec(),
+        )
+        .expect("bounded response");
+        let records = parse_response(&json_manifest(), &response).expect("records parsed");
+        assert_eq!(records[0].url, "https://example.test/jobs/1");
+        assert_eq!(records[1].url, "https://other.test/jobs/2");
+    }
 
     #[test]
     fn substitutes_slug_and_key_without_leaking_value() {

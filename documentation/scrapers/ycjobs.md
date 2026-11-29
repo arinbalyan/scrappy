@@ -25,6 +25,9 @@ Attribution: YC Jobs
 - Relative URLs stay relative in normalized records.
 
 ## Break and fix log
+- 2026-11-29: The GET fallback relative links now resolve to ycombinator.com
+  absolute links in emitted records. Health stays blocked because the working
+  derived-key POST flow remains unported.
 - 2026-11-27: The latest live sweep kept ycjobs in the blocked section. The
   GET fallback does not change that label because the working derived-key POST
   flow is still unported.

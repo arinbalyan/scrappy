@@ -27,6 +27,9 @@ Slugs: none
 - No browser or emulation profile is declared for the static search page.
 
 ## Break and fix log
+- 2026-11-29: Relative card URLs now resolve to wuzzuf.net absolute links in
+  emitted records through the shared adapter. The HTTP 403 challenge remains
+  unchanged and still needs an unrestricted network re-probe.
 - 2026-11-27: Selector and endpoint research returned no verified replacement for the static search markup. The 403 is treated as a challenge, so the manifest URL, selectors, and health stay as recorded. Re-probe from an unrestricted network before changing the search path.
 - 2026-11-27: Live validation returned HTTP 403. The run environment may restrict outbound hosts; re-probe from an unrestricted network before changing health.
 

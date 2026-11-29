@@ -28,6 +28,9 @@ Slugs: engineering
 - Location and description are dropped by the HTML parser, although the old flow read them from card text.
 
 ## Break and fix log
+- 2026-11-29: Relative card URLs now resolve to internshala.com absolute links
+  in emitted records through the shared adapter. Re-probe to confirm live
+  records.
 - 2026-11-27: Live validation returned HTTP 200 but no records matched because the company selector expected a span while the page uses a paragraph.
 - 2026-11-27: Fixed the company selector to p.company-name and kept the current jobs URL template; refreshed the synthetic fixture. Verified via tier 2 replay. A live request also needs an explicit slug substitution.
 

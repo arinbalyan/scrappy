@@ -30,4 +30,13 @@ Slugs: none
 
 ## Break and fix log
 
+- 2026-11-29: Live re-probe returned HTTP 200 with 25 jobs in __NEXT_DATA__, but
+  every job was skipped. Current jobs carry a relative `url` and no
+  `resolvedUrl`, so the JSON adapter emits no records. Updated the manifest and
+  fixtures to the live slug endpoint and added `url` and
+  `jobDetail.jobDescriptionSnippet` aliases; offline replay passes, but live
+  output still needs relative-URL resolution outside this manifest scope.
+- 2026-11-29: The shared adapter now resolves relative job URLs against the
+  response URL, so Reed relative values become absolute before output
+  validation. Re-probe to confirm live records.
 - 2026-11-26: Manifest, synthetic fixtures, behavior doc, and offline replay recorded during the Tier 2 B port.
