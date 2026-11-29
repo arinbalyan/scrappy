@@ -94,7 +94,7 @@ fail the run.
 
 ## Final hardening additions
 
-- Cursor pagination follows a configured JSON path and stops on a missing or repeated token.
+- Cursor pagination follows a configured JSON path and stops on a missing or repeated token. URL cursor pagination follows absolute URLs from that path, keeps requests on the manifest host, and stops on repeated or cross-origin URLs.
 - Bounded fanout reads an id array, requests each item through `fanout_item`, and caps requests by batch and maximum ids.
 - The live harvest calls the same pipeline executor as normal runs, so request counts, stop reasons, pagination, retries, and challenge handling match production.
 - Optional `proxies` and `cookies` config values are wired into the plain fetcher. Proxy URLs are never logged, and the in-process cookie jar is per run.

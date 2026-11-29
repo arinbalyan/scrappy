@@ -11,9 +11,7 @@ use std::path::Path;
 use scrappy::cli::{self, Cli, CommandKind, ConfigAction};
 use scrappy::config::file as config_file;
 use scrappy::config::{self, Config, OneOrMany, validate};
-use scrappy::engine::contract::{
-    self, EXIT_CANCELLED, EXIT_CHALLENGE, EXIT_OK, EXIT_PARTIAL, EXIT_USAGE,
-};
+use scrappy::engine::contract::{self, EXIT_OK, EXIT_USAGE};
 use scrappy::engine::pipeline;
 use scrappy::fetching::plain::PlainFetcher;
 use scrappy::output::writer::{self, Format};
@@ -137,18 +135,6 @@ fn runtime_values(
     values
 }
 
-fn run_exit_code(summary: &pipeline::RunSummary) -> i32 {
-    if summary.cancelled {
-        EXIT_CANCELLED
-    } else if !summary.attention.is_empty() {
-        EXIT_CHALLENGE
-    } else if !summary.failures.is_empty() {
-        EXIT_PARTIAL
-    } else {
-        EXIT_OK
-    }
-}
-
 fn write_run_output(
     args: &cli::RunArgs,
     _config_format: Option<&str>,
@@ -178,7 +164,7 @@ fn write_run_output(
             .map_err(|error| format!("cannot encode attention event: {error}"))?;
         eprintln!("{}", cli::diagnostic::safe_text(&encoded));
     }
-    Ok(run_exit_code(summary))
+    Ok(pipeline::exit_code(summary))
 }
 
 fn dispatch_stdin_run(args: &cli::RunArgs) -> Result<i32, String> {

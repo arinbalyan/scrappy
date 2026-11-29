@@ -6,7 +6,7 @@ health = "keyed"
 request = "https://findwork.dev/api/jobs/?search={query:search}&location={query:location}&sort_by=relevance"
 parser = "json"
 fetcher = "plain"
-pagination = "cursor:next"
+pagination = "cursor:url:next"
 cursor_path = "next"
 profile = "none"
 requires_js = false

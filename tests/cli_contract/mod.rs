@@ -5,6 +5,7 @@
 // Rust guideline compliant 2026-10-09
 
 mod doctor;
+mod harvest;
 
 use std::fs;
 use std::path::{Path, PathBuf};

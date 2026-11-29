@@ -4,9 +4,9 @@
 
 //! Manifest pagination strategies.
 //!
-//! Supported forms are `page:N`, `page:start:end`, `offset:step`, and
-//! `offset:step:pages`. Other declared strategies stay single-request until
-//! an executor exists for them. See documentation/006-architecture.md.
+//! Supported forms are `page:N`, `page:start:end`, `offset:step`,
+//! `offset:step:pages`, `cursor:token`, `cursor:url:<path>`, and bounded
+//! fanout. See documentation/006-architecture.md.
 
 // Rust guideline compliant 2026-10-09
 
@@ -14,7 +14,7 @@
 pub const MAX_PAGES: u32 = 1000;
 
 /// Parsed pagination strategy for one manifest.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Strategy {
     /// One request only.
     None,
@@ -34,6 +34,11 @@ pub enum Strategy {
     },
     /// Cursor token supplied by the response.
     Cursor,
+    /// Absolute URL supplied by a JSON path in the response.
+    CursorUrl {
+        /// Dot-separated JSON path carrying the next request URL.
+        path: String,
+    },
     /// Bounded fanout over an id array.
     Fanout {
         /// Size of each fanout batch.
@@ -46,9 +51,9 @@ pub enum Strategy {
 impl Strategy {
     /// Query placeholder that selects the next page or offset.
     #[must_use]
-    pub fn query_key(self) -> Option<&'static str> {
+    pub fn query_key(&self) -> Option<&'static str> {
         match self {
-            Self::None | Self::Fanout { .. } => None,
+            Self::None | Self::Fanout { .. } | Self::CursorUrl { .. } => None,
             Self::Page { .. } => Some("page"),
             Self::Offset { .. } => Some("offset"),
             Self::Cursor => Some("cursor"),
@@ -57,11 +62,11 @@ impl Strategy {
 
     /// Values assigned to the query placeholder in request order.
     #[must_use]
-    pub fn values(self) -> Vec<u32> {
+    pub fn values(&self) -> Vec<u32> {
         match self {
-            Self::Page { start, end } => (start..=end).collect(),
-            Self::Offset { step, pages } => (0..pages).map(|index| index * step).collect(),
-            Self::None | Self::Cursor | Self::Fanout { .. } => vec![0],
+            Self::Page { start, end } => (*start..=*end).collect(),
+            Self::Offset { step, pages } => (0..*pages).map(|index| index * *step).collect(),
+            Self::None | Self::Cursor | Self::CursorUrl { .. } | Self::Fanout { .. } => vec![0],
         }
     }
 }
@@ -89,6 +94,15 @@ pub fn parse(text: &str) -> Strategy {
             },
             _ => Strategy::None,
         };
+    }
+    if let Some(path) = text.strip_prefix("cursor:url:") {
+        let path = path.trim();
+        if !path.is_empty() && path.split('.').all(|part| !part.is_empty()) {
+            return Strategy::CursorUrl {
+                path: path.to_owned(),
+            };
+        }
+        return Strategy::None;
     }
     if text == "cursor:next" || text.starts_with("cursor:") {
         return Strategy::Cursor;
@@ -128,7 +142,7 @@ pub fn parse(text: &str) -> Strategy {
 
 /// Return true when the request template can consume the strategy value.
 #[must_use]
-pub fn template_supports(request: &str, strategy: Strategy) -> bool {
+pub fn template_supports(request: &str, strategy: &Strategy) -> bool {
     strategy
         .query_key()
         .is_some_and(|key| request.contains(&format!("{{query:{key}}}")))
@@ -164,6 +178,14 @@ mod tests {
     fn unsupported_strategies_stay_single_request() {
         assert_eq!(parse("cursor:next"), Strategy::Cursor);
         assert_eq!(
+            parse("cursor:url:next"),
+            Strategy::CursorUrl {
+                path: "next".to_owned()
+            }
+        );
+        assert_eq!(parse("cursor:url:"), Strategy::None);
+        assert_eq!(parse("cursor:url:a..b"), Strategy::None);
+        assert_eq!(
             parse("fanout:10:45"),
             Strategy::Fanout {
                 batch: 10,
@@ -177,8 +199,8 @@ mod tests {
     fn template_must_use_the_placeholder() {
         assert!(template_supports(
             "https://x/?page={query:page}",
-            parse("page:2")
+            &parse("page:2")
         ));
-        assert!(!template_supports("https://x/?page=1", parse("page:2")));
+        assert!(!template_supports("https://x/?page=1", &parse("page:2")));
     }
 }

@@ -43,4 +43,4 @@ a credential value or secret.
 - `query_defaults` supplies query substitutions when the caller does not provide them.
 - `request_budget` caps requests for one source and defaults to 25.
 - `retry_post` allows POST retries for APIs that document idempotent behavior.
-- `pagination` accepts page and offset forms. Repeated request URLs stop a source with `repeated_page`.
+- `pagination` accepts page, offset, cursor, URL cursor, and fanout forms. Repeated request URLs stop a source with `repeated_page`. URL cursors stop with `cross_origin_next` when an API returns a host outside the manifest.

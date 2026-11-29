@@ -303,7 +303,14 @@ fn default_company(value: &serde_json::Value, path: &[String]) -> Option<String>
         .map(str::to_owned)
 }
 
-fn render(template: &str, values: &TemplateValues) -> Result<String, AdapterError> {
+/// Expand placeholders in a request template.
+///
+/// # Errors
+/// Returns `AdapterError` for a malformed or unresolved placeholder.
+///
+/// # Panics
+/// Panics only if the template contains invalid UTF-8 at a brace boundary.
+pub fn render(template: &str, values: &TemplateValues) -> Result<String, AdapterError> {
     let mut output = String::with_capacity(template.len());
     let bytes = template.as_bytes();
     let mut index = 0;

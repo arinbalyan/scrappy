@@ -15,7 +15,9 @@ use crate::config::Config;
 use crate::engine::attention::{AttentionEvent, attention_event};
 use crate::engine::breaker::CircuitBreaker;
 use crate::engine::challenge::detect;
-use crate::engine::contract::{ProgressEvent, SourceReport, write_event};
+use crate::engine::contract::{
+    EXIT_CANCELLED, EXIT_CHALLENGE, EXIT_OK, EXIT_PARTIAL, ProgressEvent, SourceReport, write_event,
+};
 use crate::engine::governor::{Governor, SourceBudget};
 use crate::engine::limits::ResultPolicy;
 use crate::engine::memory::MemoryCeiling;
@@ -59,6 +61,23 @@ pub struct RunSummary {
     pub cancelled: bool,
     /// Per-source counters for live reporting.
     pub reports: Vec<SourceReport>,
+}
+
+/// Map a run summary to the published CLI exit code.
+///
+/// Cancellation takes precedence over attention, then partial failure,
+/// then clean success. Both the binary and contract tests use this helper.
+#[must_use]
+pub fn exit_code(summary: &RunSummary) -> i32 {
+    if summary.cancelled {
+        EXIT_CANCELLED
+    } else if !summary.attention.is_empty() {
+        EXIT_CHALLENGE
+    } else if !summary.failures.is_empty() {
+        EXIT_PARTIAL
+    } else {
+        EXIT_OK
+    }
 }
 
 /// Inputs for one scrape run.
@@ -400,9 +419,11 @@ async fn run_source(
         return Ok(SourceOutcome::Jobs(Vec::new(), 0, report));
     }
     let strategy = pagination::parse(&manifest.pagination);
-    let strategy = if pagination::template_supports(&manifest.request, strategy)
-        || matches!(strategy, Strategy::Cursor | Strategy::Fanout { .. })
-    {
+    let strategy = if pagination::template_supports(&manifest.request, &strategy)
+        || matches!(
+            strategy,
+            Strategy::Cursor | Strategy::CursorUrl { .. } | Strategy::Fanout { .. }
+        ) {
         strategy
     } else {
         Strategy::None
@@ -416,6 +437,19 @@ async fn run_source(
             retry_policy,
             governor,
             report,
+        )
+        .await;
+    }
+    if let Strategy::CursorUrl { path } = strategy {
+        return run_url_cursor(
+            manifest,
+            input,
+            fetcher,
+            breaker,
+            retry_policy,
+            governor,
+            report,
+            &path,
         )
         .await;
     }
@@ -674,12 +708,202 @@ async fn fetch_checked(
     outcome.map_err(|(outcome, error)| (outcome, format!("{}: {error}", manifest.id)))
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "url fetch needs manifest, url, values, fetcher, governor, retry policy, cancel, and report"
+)]
+async fn fetch_url_checked(
+    manifest: &Manifest,
+    url: &str,
+    values: &TemplateValues,
+    fetcher: &impl Fetcher,
+    governor: &Governor,
+    retry_policy: &RetryPolicy,
+    cancelled: &mut tokio::sync::watch::Receiver<bool>,
+    report: &mut SourceReport,
+) -> Result<crate::fetching::Response, (RetryOutcome, String)> {
+    let _permit = governor
+        .acquire(&manifest.id)
+        .await
+        .map_err(|error| (RetryOutcome::Failed, format!("{}: {error}", manifest.id)))?;
+    report.requests += 1;
+    let mut request = crate::fetching::Request::with_method(url, "GET")
+        .map_err(|error| (RetryOutcome::Failed, format!("{}: {error}", manifest.id)))?;
+    if let Some(options) = &manifest.request_options {
+        for (name, template) in &options.headers {
+            let value = crate::sources::adapter::render(template, values).map_err(|error| {
+                (
+                    RetryOutcome::Failed,
+                    format!("{}: {}", manifest.id, error.message),
+                )
+            })?;
+            request = request
+                .with_header(name, &value)
+                .map_err(|error| (RetryOutcome::Failed, format!("{}: {error}", manifest.id)))?;
+        }
+    }
+    let accept = match manifest.parser.as_str() {
+        "rss" => "application/rss+xml, application/xml",
+        "html" => "text/html,application/xhtml+xml",
+        _ => "application/json",
+    };
+    if !request.headers.contains_key("accept") {
+        request = request
+            .with_header("accept", accept)
+            .map_err(|error| (RetryOutcome::Failed, format!("{}: {error}", manifest.id)))?;
+    }
+    let outcome = retry_async(
+        *retry_policy,
+        cancelled,
+        || async {
+            let response = fetcher.fetch(&request).await?;
+            match classify_status(response.status) {
+                Some(Failure::Throttled(_)) => {
+                    let delay = response
+                        .headers
+                        .get("retry-after")
+                        .and_then(|value| parse_retry_after(value).ok())
+                        .map_or(0, |delay| delay.as_secs());
+                    Err(format!("throttled:{}:{delay}", response.status))
+                }
+                Some(Failure::Retryable) => Err(format!("server:{}", response.status)),
+                _ => Ok(response),
+            }
+        },
+        classify_fetch_error,
+    )
+    .await;
+    outcome.map_err(|(outcome, error)| (outcome, format!("{}: {error}", manifest.id)))
+}
+
+fn same_origin(base: &str, next: &str) -> bool {
+    let origin = |url: &str| {
+        let rest = url.split_once("://")?.1;
+        let host = rest.split(['/', '?', '#']).next()?;
+        Some(host.to_ascii_lowercase())
+    };
+    match (origin(base), origin(next)) {
+        (Some(base), Some(next)) => base == next,
+        _ => false,
+    }
+}
+
 fn json_path<'a>(value: &'a serde_json::Value, path: &str) -> Option<&'a serde_json::Value> {
     let mut current = value;
     for segment in path.split('.') {
         current = current.get(segment)?;
     }
     Some(current)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "url cursor needs manifest, input, fetcher, governor, policy, report, path, and breaker"
+)]
+async fn run_url_cursor(
+    manifest: &Manifest,
+    input: &RunInput,
+    fetcher: &impl Fetcher,
+    breaker: &CircuitBreaker,
+    retry_policy: &RetryPolicy,
+    governor: &Governor,
+    mut report: SourceReport,
+    path: &str,
+) -> Result<SourceOutcome, (RetryOutcome, String)> {
+    let started = Instant::now();
+    let mut values = input.values.get(&manifest.id).cloned().unwrap_or_default();
+    for (name, value) in &manifest.query_defaults {
+        values
+            .query
+            .entry(name.clone())
+            .or_insert_with(|| value.clone());
+    }
+    let mut records = Vec::new();
+    let mut seen = HashSet::new();
+    let budget = manifest.request_budget.unwrap_or(25).max(1);
+    let mut url = manifest.request.clone();
+    let mut cancelled = input.cancel.receiver();
+    for _ in 0..budget {
+        let response = match fetch_url_checked(
+            manifest,
+            &url,
+            &values,
+            fetcher,
+            governor,
+            retry_policy,
+            &mut cancelled,
+            &mut report,
+        )
+        .await
+        {
+            Ok(response) => response,
+            Err(_) if report.requests > 1 => break,
+            Err(error) => return Err(error),
+        };
+        report.http_status = Some(response.status);
+        let body = response.text().unwrap_or_default();
+        report.bytes += body.len();
+        if let Some(challenge) = detect(response.status, &response.headers, body) {
+            "challenge".clone_into(&mut report.outcome);
+            "challenge".clone_into(&mut report.stop_reason);
+            report.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+            return Ok(SourceOutcome::Challenge(
+                attention_event(&manifest.id, &challenge, &input.config),
+                report,
+            ));
+        }
+        if !(200..300).contains(&response.status) {
+            report.partial = true;
+            "status".clone_into(&mut report.stop_reason);
+            break;
+        }
+        breaker.record_success(&manifest.id);
+        let page = match parse_response(manifest, &response) {
+            Ok(records) => records,
+            Err(_) if report.pages > 0 => break,
+            Err(error) => {
+                return Err((
+                    RetryOutcome::Failed,
+                    format!("{}: {}", manifest.id, error.message),
+                ));
+            }
+        };
+        report.pages += 1;
+        report.raw_records += page.len();
+        records.extend(page);
+        let next = serde_json::from_str::<serde_json::Value>(body)
+            .ok()
+            .and_then(|value| json_path(&value, path).cloned())
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .filter(|value| !value.trim().is_empty());
+        match next {
+            Some(candidate) if same_origin(&manifest.request, &candidate) => {
+                if seen.insert(candidate.clone()) {
+                    url = candidate;
+                } else {
+                    "repeated_page".clone_into(&mut report.stop_reason);
+                    break;
+                }
+            }
+            Some(_) => {
+                "cross_origin_next".clone_into(&mut report.stop_reason);
+                break;
+            }
+            None => {
+                "completed".clone_into(&mut report.stop_reason);
+                break;
+            }
+        }
+    }
+    let (jobs, skipped, invalid, duplicate) = convert_records(records, manifest, input);
+    report.skipped_invalid = invalid;
+    report.skipped_duplicate = duplicate;
+    report.emitted = jobs.len();
+    report.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    if report.stop_reason.is_empty() {
+        "completed".clone_into(&mut report.stop_reason);
+    }
+    Ok(SourceOutcome::Jobs(jobs, skipped, report))
 }
 
 async fn run_cursor(
@@ -1183,6 +1407,66 @@ envelope = ["jobs"]
             ..RunInput::default()
         };
         let (jobs, summary) = run(&registry, &input, &CursorFetcher)
+            .await
+            .expect("pipeline completed");
+        assert_eq!(jobs.len(), 2);
+        assert_eq!(summary.reports[0].requests, 2);
+        assert_eq!(summary.reports[0].stop_reason, "completed");
+    }
+
+    struct UrlCursorFetcher;
+
+    impl Fetcher for UrlCursorFetcher {
+        fn fetch(
+            &self,
+            request: &Request,
+        ) -> impl std::future::Future<Output = Result<Response, String>> + Send {
+            let body = if request.url.contains("page=2") {
+                br#"{"next":null,"jobs":[{"title":"Two","company":"Acme","url":"https://example.test/2"}]}"#.to_vec()
+            } else {
+                br#"{"next":"https://example.test/jobs?page=2","jobs":[{"title":"One","company":"Acme","url":"https://example.test/1"}]}"#.to_vec()
+            };
+            std::future::ready(Response::new(
+                request.url.clone(),
+                200,
+                BTreeMap::new(),
+                body,
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn url_cursor_follows_absolute_next() {
+        let manifest = crate::sources::manifest::parse(
+            r#"
+version = 1
+id = "url-cursor"
+name = "URL cursor"
+family = "feeds_api"
+health = "working"
+request = "https://example.test/jobs?page=1"
+parser = "json"
+fetcher = "plain"
+pagination = "cursor:url:next"
+profile = "none"
+requires_js = false
+requests_per_minute = 30
+max_concurrency = 1
+robots = "allow"
+attribution = "Example"
+[parser_options]
+envelope = ["jobs"]
+"#,
+        )
+        .expect("manifest parsed");
+        let mut registry = Registry::new();
+        registry.insert(manifest);
+        let input = RunInput {
+            sources: vec!["url-cursor".to_owned()],
+            fetched_at: "2026-11-29T00:00:00Z".to_owned(),
+            ..RunInput::default()
+        };
+        let (jobs, summary) = run(&registry, &input, &UrlCursorFetcher)
             .await
             .expect("pipeline completed");
         assert_eq!(jobs.len(), 2);

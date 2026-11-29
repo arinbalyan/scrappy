@@ -366,6 +366,17 @@ pub fn validate(manifest: &Manifest) -> Result<(), ManifestError> {
             message: format!("manifest {} has malformed pagination", manifest.id),
         });
     }
+    if pagination.starts_with("cursor:url:")
+        && crate::engine::pagination::parse(&pagination)
+            == crate::engine::pagination::Strategy::None
+    {
+        return Err(ManifestError {
+            message: format!(
+                "manifest {} has malformed cursor url pagination",
+                manifest.id
+            ),
+        });
+    }
     if manifest.health == Health::Keyed && manifest.credentials.is_empty() {
         return Err(ManifestError {
             message: format!(
@@ -650,5 +661,12 @@ fixtures = ["sample"]
         let text = VALID.replace("pagination = \"none\"", "pagination = \"page:oops\"");
         let error = parse(&text).unwrap_err();
         assert!(error.message.contains("pagination"));
+    }
+
+    #[test]
+    fn rejects_malformed_url_cursor_strategy() {
+        let text = VALID.replace("pagination = \"none\"", "pagination = \"cursor:url:a..b\"");
+        let error = parse(&text).unwrap_err();
+        assert!(error.message.contains("cursor url pagination"));
     }
 }
