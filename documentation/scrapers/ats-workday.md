@@ -22,6 +22,8 @@ Concurrency: 1
 - Offset pagination and regex extraction of job IDs stay outside the adapter.
 
 ## Break and fix log
+
+- 2026-11-29: Live shared-executor probe returned 20 records in one request from the NVIDIA tuple.
 - 2026-11-27: Live validation returned HTTP 422 with no `jobPostings` envelope. The endpoint needs a corrected tenant path and request shape.
 
 - 2026-11-26: Ported the tenant job search POST with a slug manifest and synthetic fixture.

@@ -129,6 +129,8 @@ tests, behavior doc, and generated status are updated together.
 
 The 2026-11-27 hardened probe covered 107 manifests and returned 7,155 records from 58 working sources. It observed 306 email mentions in 172 addresses over 148 domains. Median source latency was 1,442 ms, p95 was 4,899 ms, and the slowest working source took 12,864 ms.
 
+The 2026-11-29 probe used the shared pipeline executor. It covered 107 manifests, returned 5,885 records from 54 working sources, and observed 283 email mentions in 171 addresses over 142 domains. Median source latency was 1,965 ms, p95 was 14,780 ms, and the slowest source was Hacker News at 75,458 ms because fanout follows 45 story ids at 30 requests per minute. See `documentation/audits/live-inventory-2026-11-29.md` for the full breakdown.
+
 ## Shared-executor harvest
 
 `tests/live/harvest.rs` now calls `scrappy::engine::pipeline::run` per source. It reports the same request count, stop reason, pagination outcomes, and challenge handling as the CLI. The suite remains opt-in and ignored by default.

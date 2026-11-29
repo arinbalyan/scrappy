@@ -23,6 +23,8 @@ Slugs: none
 - The two-stage flow is represented by frozen raw items and derived items, then replayed by the offline test.
 
 ## Break and fix log
+
+- 2026-11-29: Live shared-executor probe returned 26 records from 32 requests, resolving the earlier zero-record live result.
 - 2026-11-27: Live validation returned HTTP 200 with no records. The official API still exposes `/v0/jobstories.json` and `/v0/item/{id}.json` with `type: "job"` items that carry no company field. Updated the frozen raw items to that shape and moved the hiring-title company derivation into the replay test; golden records are unchanged.
 
 - 2026-11-26: Manifest, fixture, behavior doc, and offline replay recorded during Tier 1 port.
