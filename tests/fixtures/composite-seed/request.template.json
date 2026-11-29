@@ -1,0 +1,7 @@
+{
+  "method": "GET",
+  "url": "https://{host}/api/{tenant}/{site}?page={query:page}&team={facet:team}",
+  "headers": {
+    "accept": "application/json"
+  }
+}

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Arin Balyan
-// Last modified: 2026-11-27
+// Last modified: 2026-11-29
 
 //! Offline tests for the manifest-to-request-to-record path.
 
@@ -10,9 +10,10 @@ use std::collections::BTreeMap;
 
 use scrappy::fetching::Response;
 use scrappy::sources::adapter::{
-    AdapterError, Substitution, TemplateValues, build_request, parse_response, request_with,
+    AdapterError, Substitution, TemplateValues, build_effective_request, build_request,
+    parse_response, request_with,
 };
-use scrappy::sources::manifest::parse;
+use scrappy::sources::manifest::{Seed, parse};
 
 const TEMPLATED: &str = r#"
 version = 1
@@ -76,6 +77,171 @@ company = "span"
 url = "a"
 url_attribute = "href"
 "#;
+
+const COMPOSITE: &str = r#"
+version = 1
+id = "composite"
+name = "Composite"
+family = "ats"
+health = "working"
+request = "https://{host}/api/{tenant}/{site}?page={query:page}"
+parser = "json"
+fetcher = "plain"
+pagination = "page:2"
+profile = "none"
+requires_js = false
+requests_per_minute = 30
+max_concurrency = 2
+robots = "allow"
+attribution = "Example"
+tenant = "legacy-tenant"
+site = "legacy-site"
+
+[query_defaults]
+page = "1"
+
+[request_options]
+method = "GET"
+
+[request_options.headers]
+accept = "application/json"
+
+[[seeds]]
+id = "primary"
+host = "jobs.example.test"
+tenant = "seed-tenant"
+
+[[seeds]]
+id = "override"
+host = "jobs.example.test"
+tenant = "seed-tenant"
+site = "seed-site"
+request = "https://{host}/api/{tenant}/{site}/search?facet={facet:team}&page={query:page}"
+
+[seeds.request_options]
+method = "POST"
+body = '{{"team":"{facet:team}"}}'
+
+[seeds.request_options.headers]
+accept = "application/vnd.example+json"
+"#;
+
+fn composite() -> scrappy::sources::manifest::Manifest {
+    parse(COMPOSITE).expect("composite manifest parsed")
+}
+
+fn composite_values(seed: &Seed) -> TemplateValues {
+    let manifest = composite();
+    let values = TemplateValues {
+        facets: BTreeMap::from([("team".to_owned(), "engineering".to_owned())]),
+        ..Default::default()
+    };
+    scrappy::sources::adapter::effective_values(&manifest, Some(seed), &values)
+}
+
+#[test]
+fn seed_value_wins_and_legacy_value_fills_gap() {
+    let manifest = composite();
+    let seed = &manifest.seeds[0];
+    let values = composite_values(seed);
+    let request = build_effective_request(&manifest, Some(seed), &values).expect("request built");
+    assert_eq!(values.slug.as_deref(), None);
+    assert_eq!(values.tenant.as_deref(), Some("seed-tenant"));
+    assert_eq!(values.site.as_deref(), Some("legacy-site"));
+    assert_eq!(values.host.as_deref(), Some("jobs.example.test"));
+    assert_eq!(
+        request.url,
+        "https://jobs.example.test/api/seed-tenant/legacy-site?page=1"
+    );
+}
+
+#[test]
+fn caller_value_wins_over_seed_and_legacy_defaults() {
+    let manifest = composite();
+    let seed = &manifest.seeds[0];
+    let values = TemplateValues {
+        tenant: Some("caller-tenant".to_owned()),
+        query: BTreeMap::from([("page".to_owned(), "3".to_owned())]),
+        ..Default::default()
+    };
+    let merged = scrappy::sources::adapter::effective_values(&manifest, Some(seed), &values);
+    assert_eq!(merged.tenant.as_deref(), Some("caller-tenant"));
+    assert_eq!(merged.query.get("page").map(String::as_str), Some("3"));
+}
+
+#[test]
+fn host_and_facet_substitutions_render() {
+    let manifest = composite();
+    let seed = &manifest.seeds[1];
+    let values = composite_values(seed);
+    let substitutions = [
+        Substitution::Host("jobs.example.test".to_owned()),
+        Substitution::Facet {
+            name: "team".to_owned(),
+            value: "engineering".to_owned(),
+        },
+    ];
+    let explicit = scrappy::sources::adapter::request_with(&manifest, &substitutions)
+        .expect("explicit substitutions render");
+    assert!(explicit.url.contains("jobs.example.test"));
+    let request = build_effective_request(&manifest, Some(seed), &values).expect("request built");
+    assert_eq!(
+        request.url,
+        "https://jobs.example.test/api/seed-tenant/seed-site/search?facet=engineering&page=1"
+    );
+}
+
+#[test]
+fn seed_request_options_override_manifest_settings() {
+    let manifest = composite();
+    let seed = &manifest.seeds[1];
+    let values = composite_values(seed);
+    let request = build_effective_request(&manifest, Some(seed), &values).expect("request built");
+    let base = build_effective_request(&manifest, Some(&manifest.seeds[0]), &values)
+        .expect("base request built");
+    assert_eq!(request.method, "POST");
+    assert_eq!(base.method, "GET");
+    assert_eq!(
+        request.headers.get("accept").map(String::as_str),
+        Some("application/vnd.example+json")
+    );
+    assert_eq!(
+        base.headers.get("accept").map(String::as_str),
+        Some("application/json")
+    );
+    assert_eq!(request.body, br#"{"team":"engineering"}"#);
+    assert_eq!(
+        request.headers.get("content-type").map(String::as_str),
+        Some("application/json")
+    );
+}
+
+#[test]
+fn unsafe_substitution_value_is_rejected_without_echo() {
+    let manifest = composite();
+    let values = TemplateValues {
+        facets: BTreeMap::from([("team".to_owned(), "../admin".to_owned())]),
+        ..Default::default()
+    };
+    let error = build_effective_request(&manifest, Some(&manifest.seeds[1]), &values).unwrap_err();
+    assert_eq!(
+        error.message,
+        "unsafe value for request placeholder: facet:team"
+    );
+    assert!(!error.message.contains("admin"));
+}
+
+#[test]
+fn missing_facet_names_only_the_placeholder() {
+    let manifest = composite();
+    let error = build_effective_request(
+        &manifest,
+        Some(&manifest.seeds[1]),
+        &TemplateValues::default(),
+    )
+    .unwrap_err();
+    assert_eq!(error.message, "missing facet substitution for team");
+}
 
 #[test]
 fn builds_request_with_slug_key_and_query_substitutions() {

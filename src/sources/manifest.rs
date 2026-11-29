@@ -139,7 +139,7 @@ pub struct Selectors {
 }
 
 /// Request settings that complete a manifest request template.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequestOptions {
     /// HTTP method used for the request.
     #[serde(default)]

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Arin Balyan
-// Last modified: 2026-11-27
+// Last modified: 2026-11-29
 
 //! Offline checks for the six-file fixture contract.
 //!
@@ -56,18 +56,108 @@ fn substitutions(frozen: &Value) -> &Map<String, Value> {
 }
 
 fn render(template: &str, values: &Map<String, Value>) -> String {
-    let mut rendered = template.to_owned();
-    for (name, value) in values {
-        let value = value.as_str().expect("substitution is a string");
-        let token = format!("{{{name}}}");
-        assert!(rendered.contains(&token), "unused substitution {name}");
-        rendered = rendered.replace(&token, value);
+    let mut rendered = String::with_capacity(template.len());
+    let bytes = template.as_bytes();
+    let mut index = 0;
+    let mut used = std::collections::BTreeSet::new();
+    while index < bytes.len() {
+        if bytes[index] == b'{' && bytes.get(index + 1) == Some(&b'{') {
+            rendered.push('{');
+            index += 2;
+            continue;
+        }
+        if bytes[index] == b'}' && bytes.get(index + 1) == Some(&b'}') {
+            rendered.push('}');
+            index += 2;
+            continue;
+        }
+        if bytes[index] != b'{' {
+            let ch = template[index..]
+                .chars()
+                .next()
+                .expect("character at byte index");
+            rendered.push(ch);
+            index += ch.len_utf8();
+            continue;
+        }
+        let end = template[index + 1..]
+            .find('}')
+            .unwrap_or_else(|| panic!("unterminated placeholder in {template}"))
+            + index
+            + 1;
+        let name = &template[index + 1..end];
+        let value = values
+            .get(name)
+            .unwrap_or_else(|| panic!("missing substitution {name}"))
+            .as_str()
+            .expect("substitution is a string");
+        used.insert(name.to_owned());
+        rendered.push_str(value);
+        index = end + 1;
     }
-    assert!(
-        !rendered.contains('{') && !rendered.contains('}'),
-        "unresolved placeholder in {rendered}"
-    );
+    for name in values.keys() {
+        assert!(used.contains(name), "unused substitution {name}");
+    }
     rendered
+}
+
+fn assert_effective_request(name: &str) {
+    let dir = root().join("tests/fixtures").join(name);
+    let template = read_json(&dir.join("request.template.json"));
+    let frozen = read_json(&dir.join("frozen.json"));
+    let request = read_json(&dir.join("request.json"));
+    let substitutions = substitutions(&frozen);
+
+    assert!(
+        frozen
+            .get("fetched_at")
+            .and_then(Value::as_str)
+            .is_some_and(|timestamp| !timestamp.is_empty()),
+        "{name} frozen set has no fetched_at"
+    );
+    for field in ["method", "url", "headers"] {
+        assert!(
+            template.get(field).is_some(),
+            "{name} template has no {field}"
+        );
+    }
+
+    let mut expected = template.clone();
+    let url = template
+        .get("url")
+        .and_then(Value::as_str)
+        .expect("template has a url");
+    expected["url"] = Value::String(render(url, substitutions));
+    if let Some(body) = template.get("body").and_then(Value::as_str) {
+        let body_values: Map<String, Value> = substitutions
+            .iter()
+            .filter(|(name, _)| name.starts_with("facet:"))
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect();
+        expected["body"] = Value::String(render(body, &body_values));
+    }
+    assert_eq!(
+        request, expected,
+        "{name} frozen request differs from template"
+    );
+
+    let url = request
+        .get("url")
+        .and_then(Value::as_str)
+        .expect("frozen request has a url");
+    for value in substitutions.values() {
+        let value = value.as_str().expect("substitution is a string");
+        assert!(
+            !value
+                .contains(|ch: char| ch.is_whitespace()
+                    || matches!(ch, '{' | '}' | '/' | '?' | '&' | ':')),
+            "{name} substitution contains an unsafe value"
+        );
+        assert!(
+            !url.contains(&format!("{{{value}}}")),
+            "{name} frozen request has an unresolved placeholder"
+        );
+    }
 }
 
 #[test]
@@ -125,4 +215,14 @@ fn remoteok_request_matches_template_and_frozen_substitutions() {
         request, expected,
         "frozen request differs from rendered template"
     );
+}
+
+#[test]
+fn composite_seed_request_matches_template_and_frozen_substitutions() {
+    assert_effective_request("composite-seed");
+}
+
+#[test]
+fn seed_override_request_matches_template_and_frozen_substitutions() {
+    assert_effective_request("seed-override");
 }

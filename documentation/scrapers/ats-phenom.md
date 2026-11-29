@@ -23,6 +23,8 @@ Slugs: example-co (seed placeholder)
 - Job ids and requisition ids, departments, categories, employment and workplace types, remote inference, posted dates, and meaningful-job checks are outside the normalized record contract.
 - Offset paging over multiple seed tenants and the 100-job default are outside the adapter; the manifest issues one request for the first page.
 - Boards without a configured seed cannot build a tenant host and are skipped.
+- A composite seed supplies the tenant host and facet slices. Host and facet values are validated before substitution, and diagnostics name the placeholder without echoing the value.
+- The first declared seed is selected. Its values override legacy defaults, legacy values fill gaps, and a seed request override applies only to that seed.
 
 ## Break and fix log
 - 2026-11-27: The latest live sweep kept ats-phenom in the stale section. The

@@ -1,0 +1,9 @@
+{
+  "method": "POST",
+  "url": "https://jobs.example.test/api/seed-tenant/seed-site/search?facet=engineering&page=2",
+  "headers": {
+    "accept": "application/vnd.example+json",
+    "content-type": "application/json"
+  },
+  "body": "{\"team\":\"engineering\"}"
+}

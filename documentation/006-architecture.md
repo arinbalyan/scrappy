@@ -14,20 +14,27 @@ a short README. The canonical tree is recorded in
 openspec/changes/archive/2026-11-27-oculus-foundation/design.md.
 
 For feeds_api sources, src/sources/adapter.rs joins manifest.rs with fetching
-and parsing. A caller supplies runtime substitutions (slug, named credential,
-or query value), and build_request expands placeholders in the manifest
-`request` URL, header values, and body into a validated fetching::Request. A
-literal brace is written twice in a template, so `{{` becomes `{` and `}}`
-becomes `}` after substitution. This keeps JSON request bodies declarative.
+and parsing. A caller supplies runtime substitutions (slug, host, facet,
+tenant, site, named credential, or query value), and build_request expands
+placeholders in the manifest `request` URL, header values, and body into a
+validated fetching::Request. A selected composite seed contributes host,
+facet, tenant, site, slug, and request overrides through the same adapter
+path. `EffectiveRequest` merges the seed with legacy defaults before
+rendering, and build_effective_request applies URL validation, header policy,
+and safe-value checks to that merged request. A
+literal brace is written twice in a template, so a doubled pair becomes one
+brace after substitution. This keeps JSON request bodies declarative.
 The adapter defaults `accept` to JSON for JSON sources, RSS media types for
 RSS sources, and HTML media types for HTML sources. A manifest header with
 the same name overrides the default. The caller fetches that
 request, then parse_response turns the bounded fetching::Response into
 parsing::Record values. The adapter performs no network I/O and never places
-credential values in error messages. Manifest fields request_template,
-field_aliases, selectors, and parser_options are optional; older manifests
-without them continue to load. tests/source_adapters.rs covers this path
-offline.
+credential values or substitution values in error messages. Manifest fields
+request_template, field_aliases, selectors, seeds, and parser_options are
+optional; older manifests without them continue to load. The engine passes
+the effective template to pagination detection instead of the raw manifest
+request. tests/source_adapters.rs and the frozen sets under tests/fixtures/
+cover this path offline.
 
 Two parser options cover common feed shapes. default_company_path reads a
 company name from the envelope when job objects omit it, as in public Workable

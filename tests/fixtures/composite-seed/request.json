@@ -1,0 +1,7 @@
+{
+  "method": "GET",
+  "url": "https://jobs.example.test/api/seed-tenant/legacy-site?page=1&team=engineering",
+  "headers": {
+    "accept": "application/json"
+  }
+}

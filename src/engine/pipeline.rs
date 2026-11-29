@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Arin Balyan
-// Last modified: 2026-11-27
+// Last modified: 2026-11-29
 
 //! Scrape execution from selected manifests to emitted jobs.
 //! See documentation/006-architecture.md.
@@ -30,8 +30,11 @@ use crate::fetching::{Fetcher, Request};
 use crate::output::record::{
     Email, EmailSource, Job, JobInput, Provenance, SCHEMA_VERSION, from_record,
 };
-use crate::sources::adapter::{TemplateValues, build_request, parse_response};
-use crate::sources::manifest::Manifest;
+use crate::sources::adapter::{
+    TemplateValues, build_effective_request, build_request_url, effective_values, parse_response,
+    render,
+};
+use crate::sources::manifest::{Manifest, Seed};
 use crate::sources::registry::Registry;
 
 /// Outcome of one source run before jobs are merged.
@@ -101,6 +104,18 @@ pub struct RunInput {
 
 /// Maximum length retained when scanning a description for an address.
 const MAX_EMAIL_SCAN_CHARS: usize = 32_000;
+
+/// Select the seed used for one source run.
+fn selected_seed(manifest: &Manifest) -> Option<&Seed> {
+    manifest.seeds.first()
+}
+
+/// Effective request template used for policy decisions.
+fn effective_template(manifest: &Manifest) -> String {
+    selected_seed(manifest)
+        .and_then(|seed| seed.request.clone())
+        .unwrap_or_else(|| manifest.request.clone())
+}
 
 fn run_identifier(fetched_at: &str) -> String {
     let stamp: u64 = fetched_at
@@ -392,22 +407,14 @@ async fn run_source(
         outcome: "working".to_owned(),
         ..SourceReport::default()
     };
-    let mut values = input.values.get(&manifest.id).cloned().unwrap_or_default();
-    if values.slug.is_none() {
-        values.slug = manifest.slugs.first().cloned();
-    }
-    if values.tenant.is_none() {
-        values.tenant = manifest.tenant.clone();
-    }
-    if values.site.is_none() {
-        values.site = manifest.site.clone();
-    }
-    for (name, value) in &manifest.query_defaults {
-        values
-            .query
-            .entry(name.clone())
-            .or_insert_with(|| value.clone());
-    }
+    let mut values = effective_values(
+        manifest,
+        selected_seed(manifest),
+        input
+            .values
+            .get(&manifest.id)
+            .unwrap_or(&TemplateValues::default()),
+    );
     if manifest
         .credentials
         .iter()
@@ -419,7 +426,7 @@ async fn run_source(
         return Ok(SourceOutcome::Jobs(Vec::new(), 0, report));
     }
     let strategy = pagination::parse(&manifest.pagination);
-    let strategy = if pagination::template_supports(&manifest.request, &strategy)
+    let strategy = if pagination::template_supports(&effective_template(manifest), &strategy)
         || matches!(
             strategy,
             Strategy::Cursor | Strategy::CursorUrl { .. } | Strategy::Fanout { .. }
@@ -490,12 +497,14 @@ async fn run_source(
             }
             Err(_) => break,
         };
-        let request = build_request(manifest, &values).map_err(|error| {
-            (
-                RetryOutcome::Failed,
-                format!("{}: {}", manifest.id, error.message),
-            )
-        })?;
+        let request = build_effective_request(manifest, selected_seed(manifest), &values).map_err(
+            |error| {
+                (
+                    RetryOutcome::Failed,
+                    format!("{}: {}", manifest.id, error.message),
+                )
+            },
+        )?;
         if !seen_urls.insert(request.url.clone()) {
             "repeated_page".clone_into(&mut report.stop_reason);
             break;
@@ -674,12 +683,13 @@ async fn fetch_checked(
         .await
         .map_err(|error| (RetryOutcome::Failed, format!("{}: {error}", manifest.id)))?;
     report.requests += 1;
-    let request = build_request(manifest, values).map_err(|error| {
-        (
-            RetryOutcome::Failed,
-            format!("{}: {}", manifest.id, error.message),
-        )
-    })?;
+    let request =
+        build_effective_request(manifest, selected_seed(manifest), values).map_err(|error| {
+            (
+                RetryOutcome::Failed,
+                format!("{}: {}", manifest.id, error.message),
+            )
+        })?;
     let mut policy = *retry_policy;
     if !method_allows_retry(&request.method, manifest.retry_post) {
         policy.max_retries = 0;
@@ -727,31 +737,13 @@ async fn fetch_url_checked(
         .await
         .map_err(|error| (RetryOutcome::Failed, format!("{}: {error}", manifest.id)))?;
     report.requests += 1;
-    let mut request = crate::fetching::Request::with_method(url, "GET")
-        .map_err(|error| (RetryOutcome::Failed, format!("{}: {error}", manifest.id)))?;
-    if let Some(options) = &manifest.request_options {
-        for (name, template) in &options.headers {
-            let value = crate::sources::adapter::render(template, values).map_err(|error| {
-                (
-                    RetryOutcome::Failed,
-                    format!("{}: {}", manifest.id, error.message),
-                )
-            })?;
-            request = request
-                .with_header(name, &value)
-                .map_err(|error| (RetryOutcome::Failed, format!("{}: {error}", manifest.id)))?;
-        }
-    }
-    let accept = match manifest.parser.as_str() {
-        "rss" => "application/rss+xml, application/xml",
-        "html" => "text/html,application/xhtml+xml",
-        _ => "application/json",
-    };
-    if !request.headers.contains_key("accept") {
-        request = request
-            .with_header("accept", accept)
-            .map_err(|error| (RetryOutcome::Failed, format!("{}: {error}", manifest.id)))?;
-    }
+    let request =
+        build_request_url(manifest, selected_seed(manifest), values, url).map_err(|error| {
+            (
+                RetryOutcome::Failed,
+                format!("{}: {}", manifest.id, error.message),
+            )
+        })?;
     let outcome = retry_async(
         *retry_policy,
         cancelled,
@@ -800,6 +792,10 @@ fn json_path<'a>(value: &'a serde_json::Value, path: &str) -> Option<&'a serde_j
     clippy::too_many_arguments,
     reason = "url cursor needs manifest, input, fetcher, governor, policy, report, path, and breaker"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "url cursor keeps pagination, retry, and challenge handling together"
+)]
 async fn run_url_cursor(
     manifest: &Manifest,
     input: &RunInput,
@@ -811,17 +807,23 @@ async fn run_url_cursor(
     path: &str,
 ) -> Result<SourceOutcome, (RetryOutcome, String)> {
     let started = Instant::now();
-    let mut values = input.values.get(&manifest.id).cloned().unwrap_or_default();
-    for (name, value) in &manifest.query_defaults {
-        values
-            .query
-            .entry(name.clone())
-            .or_insert_with(|| value.clone());
-    }
+    let values = effective_values(
+        manifest,
+        selected_seed(manifest),
+        input
+            .values
+            .get(&manifest.id)
+            .unwrap_or(&TemplateValues::default()),
+    );
     let mut records = Vec::new();
     let mut seen = HashSet::new();
     let budget = manifest.request_budget.unwrap_or(25).max(1);
-    let mut url = manifest.request.clone();
+    let mut url = render(&effective_template(manifest), &values).map_err(|error| {
+        (
+            RetryOutcome::Failed,
+            format!("{}: {}", manifest.id, error.message),
+        )
+    })?;
     let mut cancelled = input.cancel.receiver();
     for _ in 0..budget {
         let response = match fetch_url_checked(
@@ -877,7 +879,7 @@ async fn run_url_cursor(
             .and_then(|value| value.as_str().map(str::to_owned))
             .filter(|value| !value.trim().is_empty());
         match next {
-            Some(candidate) if same_origin(&manifest.request, &candidate) => {
+            Some(candidate) if same_origin(&effective_template(manifest), &candidate) => {
                 if seen.insert(candidate.clone()) {
                     url = candidate;
                 } else {
@@ -916,13 +918,14 @@ async fn run_cursor(
     mut report: SourceReport,
 ) -> Result<SourceOutcome, (RetryOutcome, String)> {
     let started = Instant::now();
-    let mut values = input.values.get(&manifest.id).cloned().unwrap_or_default();
-    for (name, value) in &manifest.query_defaults {
-        values
-            .query
-            .entry(name.clone())
-            .or_insert_with(|| value.clone());
-    }
+    let mut values = effective_values(
+        manifest,
+        selected_seed(manifest),
+        input
+            .values
+            .get(&manifest.id)
+            .unwrap_or(&TemplateValues::default()),
+    );
     let mut records = Vec::new();
     let mut cursor: Option<String> = None;
     let mut seen = HashSet::new();
@@ -1022,13 +1025,14 @@ async fn run_fanout(
     max_ids: u32,
 ) -> Result<SourceOutcome, (RetryOutcome, String)> {
     let started = Instant::now();
-    let mut values = input.values.get(&manifest.id).cloned().unwrap_or_default();
-    for (name, value) in &manifest.query_defaults {
-        values
-            .query
-            .entry(name.clone())
-            .or_insert_with(|| value.clone());
-    }
+    let values = effective_values(
+        manifest,
+        selected_seed(manifest),
+        input
+            .values
+            .get(&manifest.id)
+            .unwrap_or(&TemplateValues::default()),
+    );
     let mut cancelled = input.cancel.receiver();
     let response = fetch_checked(
         manifest,
@@ -1472,6 +1476,72 @@ envelope = ["jobs"]
         assert_eq!(jobs.len(), 2);
         assert_eq!(summary.reports[0].requests, 2);
         assert_eq!(summary.reports[0].stop_reason, "completed");
+    }
+
+    struct PageFetcher;
+
+    impl Fetcher for PageFetcher {
+        fn fetch(
+            &self,
+            request: &Request,
+        ) -> impl std::future::Future<Output = Result<Response, String>> + Send {
+            let body = if request.url.contains("page=2") {
+                br#"[{"title":"Two","company":"Acme","url":"https://example.test/2"}]"#.to_vec()
+            } else {
+                br#"[{"title":"One","company":"Acme","url":"https://example.test/1"}]"#.to_vec()
+            };
+            std::future::ready(Response::new(
+                request.url.clone(),
+                200,
+                BTreeMap::new(),
+                body,
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn seed_request_template_enables_pagination() {
+        let manifest = crate::sources::manifest::parse(
+            r#"
+version = 1
+id = "seeded-page"
+name = "Seeded page"
+family = "ats"
+health = "working"
+request = "https://example.test/jobs?page=1"
+parser = "json"
+fetcher = "plain"
+pagination = "page:2"
+profile = "none"
+requires_js = false
+requests_per_minute = 30
+max_concurrency = 1
+robots = "allow"
+attribution = "Example"
+
+[[seeds]]
+id = "paged"
+slug = "acme"
+request = "https://example.test/jobs?page={query:page}"
+
+[query_defaults]
+page = "1"
+"#,
+        )
+        .expect("manifest parsed");
+        let mut registry = Registry::new();
+        registry.insert(manifest);
+        let input = RunInput {
+            sources: vec!["seeded-page".to_owned()],
+            fetched_at: "2026-11-29T00:00:00Z".to_owned(),
+            ..RunInput::default()
+        };
+        let (jobs, summary) = run(&registry, &input, &PageFetcher)
+            .await
+            .expect("pipeline completed");
+        assert_eq!(jobs.len(), 2);
+        assert_eq!(summary.reports[0].pages, 2);
+        assert_eq!(summary.reports[0].requests, 2);
     }
 
     struct FanoutFetcher;

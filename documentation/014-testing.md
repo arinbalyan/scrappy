@@ -81,7 +81,14 @@ replacement. `headers.json` records the response headers and status,
 output.
 
 `tests/fixture_contract.rs` checks the six files in every fixture set and
-verifies that the remoteok request equals its rendered template.
+verifies that the remoteok request equals its rendered template. The sets at
+tests/fixtures/composite-seed/ and tests/fixtures/seed-override/ extend that
+check to host, facet, tenant, site, and query placeholders, seed request
+overrides, seed header overrides, and doubled JSON braces in a POST body.
+tests/source_adapters.rs verifies seed precedence, unsafe value rejection,
+and diagnostics that name placeholders without echoing values. Pagination
+detection of an effective seed template is covered in
+src/engine/pagination.rs and src/engine/pipeline.rs.
 
 src/checkpoint/mod.rs stores a versioned checkpoint with a fingerprint of the
 resolved config, completed source ids, and emitted content hashes. Resume

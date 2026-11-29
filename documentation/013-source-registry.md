@@ -19,17 +19,20 @@ openspec/specs/source-registry/spec.md.
 
 Manifests may optionally declare request_template, field_aliases, selectors,
 parser_options, seeds, health_detail, and provenance. These fields are unset
-in the bundled
-src/sources/manifests/feeds_api/remoteok.toml and in older custom manifests,
-which keep loading. src/sources/adapter.rs uses the manifest plus runtime
-slug, credential, and query substitutions to build a validated
-fetching::Request, then uses the selected parser to turn a fetched response
-into normalized records. The adapter never calls the network and redacts
-credentials from all diagnostics.
+in the bundled src/sources/manifests/feeds_api/remoteok.toml and in older
+custom manifests, which keep loading. src/sources/adapter.rs uses the
+manifest, the selected seed, and runtime slug, host, facet, tenant, site,
+credential, and query substitutions to build a validated fetching::Request.
+It then uses the selected parser to turn a fetched response into normalized
+records. The adapter never calls the network and redacts credential values
+and all substitution values from diagnostics.
 
-Request templates support `{{` and `}}` for literal JSON braces in header or
-body templates. Substitution values reject whitespace so a manifest cannot
-inject a second header or parameter through a placeholder.
+Request templates support `{{` and `}}` for literal JSON braces in URL,
+header, and body templates. A `{host}` placeholder renders the selected seed host,
+and `{facet:<name>}` renders the named facet value. Substitution values reject
+whitespace, braces, path separators, query delimiters, scheme prefixes,
+traversal sequences, and other request delimiters. A manifest cannot inject
+a second header or parameter through a placeholder.
 
 `tests/source_registry_contract.rs` checks the built-in registry against its
 supporting files. Each manifest must have a behavior document in
@@ -68,10 +71,14 @@ The first declared seed is the default. A seed value overrides a legacy
 default for the same field. A legacy default fills a field the seed omits. A
 seed `request` replaces the manifest `request` only for that seed, and seed
 headers win when a header name appears in both sets. Derived parser `accept`
-headers are applied before seed overrides. Composite rendering, placeholder
-checks, policy checks, and pagination detection operate on the effective
-request after merging. The adapter applies these rules in a later slice;
-phase one only declares and validates the fields.
+headers are applied before seed overrides. The adapter applies these rules
+in src/sources/adapter.rs through `EffectiveRequest` and
+`build_effective_request`. Composite rendering, placeholder checks, header
+validation, and policy checks operate on the effective request after merging.
+Pagination detection in src/engine/pagination.rs inspects the effective
+template, so a seed request that adds a `{query:page}` placeholder enables
+page iteration. The frozen sets in tests/fixtures/composite-seed/ and
+tests/fixtures/seed-override/ record the effective rendered request.
 
 ## Hardening fields
 

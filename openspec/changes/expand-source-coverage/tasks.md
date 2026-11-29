@@ -10,10 +10,10 @@ Every Rust task MUST load `.codex/skills/ms-rust/SKILL.md` and the applicable gu
 
 ## 2. Composite seed rendering and pagination
 
-- [ ] 2.1 Extend `Substitution`, `TemplateValues`, `render`, and `build_request` in `src/sources/adapter.rs` with host and facet support, seed merge precedence, safe value checks, and single policy path; verify `cargo test --locked source_adapters` passes with new precedence cases.
-- [ ] 2.2 Apply the effective seed in `src/engine/pipeline.rs` and test the effective template in `src/engine/pagination.rs`; verify a seeded paginated fixture reports pagination through `cargo test --locked`.
-- [ ] 2.3 Add frozen request fixtures for composite seeds and seed overrides; verify `cargo test --locked fixture_contract source_registry_contract` passes and no secret appears in fixtures.
-- [ ] 2.4 Update `documentation/013-source-registry.md` and affected behavior documents with seed shapes; verify docs parity passes.
+- [x] 2.1 Extend `Substitution`, `TemplateValues`, `render`, and `build_request` in `src/sources/adapter.rs` with host and facet support, seed merge precedence, safe value checks, and single policy path; verify `cargo test --locked source_adapters` passes with new precedence cases.
+- [x] 2.2 Apply the effective seed in `src/engine/pipeline.rs` and test the effective template in `src/engine/pagination.rs`; verify a seeded paginated fixture reports pagination through `cargo test --locked`.
+- [x] 2.3 Add frozen request fixtures for composite seeds and seed overrides; verify `cargo test --locked fixture_contract source_registry_contract` passes and no secret appears in fixtures.
+- [x] 2.4 Update `documentation/013-source-registry.md` and affected behavior documents with seed shapes; verify docs parity passes.
 
 ## 3. Parser foundations
 

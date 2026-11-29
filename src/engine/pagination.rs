@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Arin Balyan
-// Last modified: 2026-11-27
+// Last modified: 2026-11-29
 
 //! Manifest pagination strategies.
 //!
@@ -202,5 +202,13 @@ mod tests {
             &parse("page:2")
         ));
         assert!(!template_supports("https://x/?page=1", &parse("page:2")));
+    }
+
+    #[test]
+    fn seed_override_template_enables_pagination() {
+        let manifest_template = "https://x/?page=1";
+        let seed_template = "https://x/?page={query:page}";
+        assert!(!template_supports(manifest_template, &parse("page:2")));
+        assert!(template_supports(seed_template, &parse("page:2")));
     }
 }

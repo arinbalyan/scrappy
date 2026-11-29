@@ -15,7 +15,7 @@
 use std::collections::BTreeMap;
 
 use crate::config::secret::Credential;
-use crate::fetching::{Request, Response};
+use crate::fetching::{DEFAULT_TIMEOUT, Request, Response};
 use crate::parsing::Parser;
 use crate::parsing::html::HtmlParser;
 use crate::parsing::jobvite::JobviteParser;
@@ -23,13 +23,17 @@ use crate::parsing::json::{
     ConfigurableJsonParser, EmbeddedJsonParser, JsonParser, record_from_aliases_with_default,
 };
 use crate::parsing::rss::{PatternRssParser, RssParser};
-use crate::sources::manifest::Manifest;
+use crate::sources::manifest::{MAX_SEED_VALUE_LENGTH, Manifest, RequestOptions, Seed};
 
 /// Runtime value used while expanding a manifest request template.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Substitution {
     /// Company slug for a `{slug}` placeholder.
     Slug(String),
+    /// Host for a `{host}` placeholder.
+    Host(String),
+    /// Facet name and value for a `{facet:<name>}` placeholder.
+    Facet { name: String, value: String },
     /// Credential name and value for a `{key:<name>}` placeholder.
     Key { name: String, value: Credential },
     /// Query name and value for a `{query:<name>}` placeholder.
@@ -45,6 +49,10 @@ pub struct TemplateValues {
     pub tenant: Option<String>,
     /// Career site substituted into `{site}` placeholders.
     pub site: Option<String>,
+    /// Host substituted into `{host}` placeholders.
+    pub host: Option<String>,
+    /// Facet values keyed by placeholder name.
+    pub facets: BTreeMap<String, String>,
     /// Credential values keyed by declared credential name.
     pub credentials: BTreeMap<String, Credential>,
     /// Query values keyed by placeholder name.
@@ -58,6 +66,97 @@ pub struct AdapterError {
     pub message: String,
 }
 
+/// Effective request settings for one selected seed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EffectiveRequest {
+    /// Request template after seed override merging.
+    pub template: String,
+    /// Method, headers, and body after seed override merging.
+    pub options: RequestOptions,
+}
+
+impl EffectiveRequest {
+    /// Build the effective settings for one manifest and seed.
+    ///
+    /// Seed fields win over legacy defaults and legacy fields fill seed gaps.
+    /// A seed request template and seed request options replace their manifest
+    /// counterparts for that seed only.
+    #[must_use]
+    pub fn new(manifest: &Manifest, seed: Option<&Seed>) -> Self {
+        let template = seed
+            .and_then(|seed| seed.request.as_deref())
+            .unwrap_or(&manifest.request);
+        let manifest_options = manifest.request_options.clone().unwrap_or_default();
+        let seed_options = seed.and_then(|seed| seed.request_options.as_ref());
+        let method = seed_options
+            .and_then(|options| options.method.as_deref())
+            .or(manifest_options.method.as_deref())
+            .map(str::to_owned);
+        let mut headers = manifest_options.headers;
+        if let Some(options) = seed_options {
+            for (name, value) in &options.headers {
+                headers.insert(name.clone(), value.clone());
+            }
+        }
+        let body = seed_options
+            .and_then(|options| options.body.as_deref())
+            .or(manifest_options.body.as_deref())
+            .map(str::to_owned);
+        Self {
+            template: template.to_owned(),
+            options: RequestOptions {
+                method,
+                headers,
+                body,
+            },
+        }
+    }
+}
+
+/// Fill values from a selected seed, then from legacy manifest defaults.
+///
+/// Caller values win so an explicit runtime input keeps its precedence. Seed
+/// values fill gaps before legacy slugs, tenants, sites, and query defaults.
+#[must_use]
+pub fn effective_values(
+    manifest: &Manifest,
+    seed: Option<&Seed>,
+    values: &TemplateValues,
+) -> TemplateValues {
+    let mut merged = values.clone();
+    if merged.slug.is_none() {
+        merged.slug = seed
+            .and_then(|seed| seed.slug.clone())
+            .or_else(|| manifest.slugs.first().cloned());
+    }
+    if merged.tenant.is_none() {
+        merged.tenant = seed
+            .and_then(|seed| seed.tenant.clone())
+            .or_else(|| manifest.tenant.clone());
+    }
+    if merged.site.is_none() {
+        merged.site = seed
+            .and_then(|seed| seed.site.clone())
+            .or_else(|| manifest.site.clone());
+    }
+    if merged.host.is_none() {
+        merged.host = seed.and_then(|seed| seed.host.clone());
+    }
+    for (name, value) in seed.map(|seed| &seed.facets).into_iter().flatten() {
+        merged
+            .facets
+            .entry(name.clone())
+            .or_insert_with(|| value.clone());
+    }
+    for (name, value) in &manifest.query_defaults {
+        merged
+            .query
+            .entry(name.clone())
+            .or_insert_with(|| value.clone());
+    }
+    merged
+}
+
 impl std::fmt::Display for AdapterError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.message)
@@ -69,10 +168,11 @@ impl std::error::Error for AdapterError {}
 /// Build a validated request from a manifest and runtime substitutions.
 ///
 /// The manifest `request` field supplies the base URL. When
-/// `request_template` is set, placeholders in the base URL are expanded:
-/// `{slug}` uses the runtime slug, `{key:<name>}` uses a named credential,
-/// and `{query:<name>}` uses a named query value. A missing substitution is
-/// an error. Credential values are never included in the error message.
+/// `request_template` is set, placeholders in the base URL are expanded.
+/// Placeholders cover slug, tenant, site, host, facets, credentials, and
+/// query values. Derived parser headers are applied before manifest and seed
+/// header overrides. A missing substitution is an error, and substitution
+/// values are never included in diagnostics.
 ///
 /// # Errors
 /// Returns `AdapterError` for an unsupported family, a missing substitution,
@@ -81,46 +181,99 @@ pub fn build_request(
     manifest: &Manifest,
     values: &TemplateValues,
 ) -> Result<Request, AdapterError> {
-    let url = render(&manifest.request, values)?;
-    let method = manifest
-        .request_options
-        .as_ref()
-        .and_then(|options| options.method.as_deref())
-        .unwrap_or("GET");
+    build_effective_request(manifest, None, values)
+}
+
+/// Build a validated request from an effective seed selection.
+///
+/// Seed values replace legacy defaults and legacy values fill seed gaps. A
+/// seed request template or request options replace the manifest settings for
+/// that seed only. All other policy checks match `build_request`.
+///
+/// # Errors
+/// Returns `AdapterError` for a missing substitution, an unsafe value, or a
+/// request rejected by `Request::with_method`.
+pub fn build_effective_request(
+    manifest: &Manifest,
+    seed: Option<&Seed>,
+    values: &TemplateValues,
+) -> Result<Request, AdapterError> {
+    let effective = EffectiveRequest::new(manifest, seed);
+    let merged = effective_values(manifest, seed, values);
+    let url = render(&effective.template, &merged)?;
+    let method = effective.options.method.as_deref().unwrap_or("GET");
     let mut request = Request::with_method(url, method).map_err(|reason| {
         error(format!(
             "source {} has invalid request URL: {reason}",
             manifest.id
         ))
     })?;
-    if let Some(options) = &manifest.request_options {
-        for (name, template) in &options.headers {
-            let value = render(template, values)?;
-            request = request
-                .with_header(name, &value)
-                .map_err(|reason| error(format!("cannot add {name} header: {reason}")))?;
-        }
-        if let Some(body) = &options.body {
-            let rendered = render(body, values)?;
-            request = request
-                .with_body(rendered.into_bytes())
-                .map_err(|reason| error(format!("cannot add request body: {reason}")))?;
-        }
+    apply_effective_headers(manifest, &effective, &merged, &mut request)?;
+    if let Some(body) = &effective.options.body {
+        let rendered = render(body, &merged)?;
+        request = request
+            .with_body(rendered.into_bytes())
+            .map_err(|reason| error(format!("cannot add request body: {reason}")))?;
     }
-    let accept = match manifest.parser.as_str() {
-        "rss" => "application/rss+xml, application/xml",
-        "html" => "text/html,application/xhtml+xml",
-        _ => "application/json",
-    };
-    request = request
-        .with_header("accept", accept)
-        .map_err(|reason| error(format!("cannot add accept header: {reason}")))?;
     if !request.headers.contains_key("content-type") && !request.body.is_empty() {
         request = request
             .with_header("content-type", "application/json")
             .map_err(|reason| error(format!("cannot add content-type header: {reason}")))?;
     }
     Ok(request)
+}
+
+/// Build a request for an already resolved absolute URL.
+///
+/// The adapter applies derived parser headers before manifest or seed header
+/// overrides so explicit overrides win. The URL itself is supplied by the
+/// caller and stays outside substitution.
+///
+/// # Errors
+/// Returns `AdapterError` for an unsafe header value or an invalid header.
+pub fn build_request_url(
+    manifest: &Manifest,
+    seed: Option<&Seed>,
+    values: &TemplateValues,
+    url: &str,
+) -> Result<Request, AdapterError> {
+    let mut request = Request::with_method(url, "GET").map_err(|reason| {
+        error(format!(
+            "source {} has invalid request URL: {reason}",
+            manifest.id
+        ))
+    })?;
+    let effective = EffectiveRequest::new(manifest, seed);
+    let merged = effective_values(manifest, seed, values);
+    apply_effective_headers(manifest, &effective, &merged, &mut request)?;
+    request.timeout = DEFAULT_TIMEOUT;
+    Ok(request)
+}
+
+fn apply_effective_headers(
+    manifest: &Manifest,
+    effective: &EffectiveRequest,
+    values: &TemplateValues,
+    request: &mut Request,
+) -> Result<(), AdapterError> {
+    let accept = match manifest.parser.as_str() {
+        "rss" => "application/rss+xml, application/xml",
+        "html" => "text/html,application/xhtml+xml",
+        _ => "application/json",
+    };
+    if !request.headers.contains_key("accept") {
+        request
+            .headers
+            .insert("accept".to_owned(), accept.to_owned());
+    }
+    for (name, template) in &effective.options.headers {
+        let value = render(template, values)?;
+        *request = request
+            .clone()
+            .with_header(name, &value)
+            .map_err(|reason| error(format!("cannot add {name} header: {reason}")))?;
+    }
+    Ok(())
 }
 
 /// Build a request using explicit substitutions.
@@ -138,6 +291,10 @@ pub fn request_with(
     for item in substitutions {
         match item {
             Substitution::Slug(slug) => values.slug = Some(slug.clone()),
+            Substitution::Host(host) => values.host = Some(host.clone()),
+            Substitution::Facet { name, value } => {
+                values.facets.insert(name.clone(), value.clone());
+            }
             Substitution::Key { name, value } => {
                 values.credentials.insert(name.clone(), value.clone());
             }
@@ -310,7 +467,8 @@ fn default_company(value: &serde_json::Value, path: &[String]) -> Option<String>
 /// Expand placeholders in a request template.
 ///
 /// # Errors
-/// Returns `AdapterError` for a malformed or unresolved placeholder.
+/// Returns `AdapterError` for a malformed or unresolved placeholder or an
+/// unsafe substitution value.
 ///
 /// # Panics
 /// Panics only if the template contains invalid UTF-8 at a brace boundary.
@@ -364,6 +522,11 @@ pub fn render(template: &str, values: &TemplateValues) -> Result<String, Adapter
                 .site
                 .as_deref()
                 .ok_or_else(|| error("missing site substitution".to_owned()))?
+        } else if name == "host" {
+            values
+                .host
+                .as_deref()
+                .ok_or_else(|| error("missing host substitution".to_owned()))?
         } else if let Some(key) = name.strip_prefix("key:") {
             values
                 .credentials
@@ -376,21 +539,45 @@ pub fn render(template: &str, values: &TemplateValues) -> Result<String, Adapter
                 .get(query)
                 .map(String::as_str)
                 .ok_or_else(|| error(format!("missing query substitution for {query}")))?
+        } else if let Some(facet) = name.strip_prefix("facet:") {
+            values
+                .facets
+                .get(facet)
+                .map(String::as_str)
+                .ok_or_else(|| error(format!("missing facet substitution for {facet}")))?
         } else {
             return Err(error(format!("unknown request placeholder: {name}")));
         };
-        if value
-            .bytes()
-            .any(|byte| byte.is_ascii_whitespace() || byte == b'{')
-        {
-            return Err(error(format!(
-                "unsafe value for request placeholder: {name}"
-            )));
-        }
+        check_value(name, value)?;
         output.push_str(value);
         index = end + 1;
     }
     Ok(output)
+}
+
+fn check_value(name: &str, value: &str) -> Result<(), AdapterError> {
+    let lower = value.to_ascii_lowercase();
+    if name == "query:cursor" && value.is_empty() {
+        return Ok(());
+    }
+    let unsafe_value = value.trim() != value
+        || value.is_empty()
+        || value.len() > MAX_SEED_VALUE_LENGTH
+        || value.chars().any(|ch| {
+            ch.is_whitespace()
+                || matches!(
+                    ch,
+                    '{' | '}' | '/' | '\\' | '?' | '&' | '@' | ':' | '=' | '#'
+                )
+        })
+        || value.contains("..")
+        || lower.contains("scheme:");
+    if unsafe_value {
+        return Err(error(format!(
+            "unsafe value for request placeholder: {name}"
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

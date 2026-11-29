@@ -19,6 +19,8 @@ Concurrency: 1
 ## Quirks
 
 - Multi-token seeds for alternate WD numbers and sites stay outside the manifest; the default is wd5 and External.
+- A composite seed supplies tenant and site values for the POST URL, and host placeholders for regional endpoints. Facet values render in a seeded request body with doubled JSON braces.
+- Seed request options can override the method and headers. Seed headers win on collision, and derived parser headers are applied first.
 - Offset pagination and regex extraction of job IDs stay outside the adapter.
 
 ## Break and fix log

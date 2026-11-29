@@ -25,6 +25,8 @@ Slugs: example-co (seed placeholder); gitlab is a verified live seed
 ## Quirks
 
 - Boards without a configured seed are skipped; a search phrase is never used as a slug.
+- Composite seed values may supply a host, tenant, site, slug, or facets. The first declared seed is selected; its values override legacy defaults and legacy values fill gaps.
+- A seed request override replaces the manifest request for that seed only, using the adapter's effective request path and safe-value checks.
 - 429, 403, 401, and 404 responses are treated as failures for that seed and do not produce records.
 - Description HTML is carried through in the fixture to preserve the prior content=true intent.
 

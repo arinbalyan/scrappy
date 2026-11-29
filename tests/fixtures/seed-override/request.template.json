@@ -1,0 +1,9 @@
+{
+  "method": "POST",
+  "url": "https://{host}/api/{tenant}/{site}/search?facet={facet:team}&page={query:page}",
+  "headers": {
+    "accept": "application/vnd.example+json",
+    "content-type": "application/json"
+  },
+  "body": "{{\"team\":\"{facet:team}\"}}"
+}

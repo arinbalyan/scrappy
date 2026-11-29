@@ -20,6 +20,8 @@ Concurrency: 1
 
 - Remote inference from formatted addresses and requisition numbers stays outside the adapter.
 - Boards without a configured seed cannot build a URL and are skipped.
+- A composite seed can provide a tenant code, board id, host, and facets for a POST search request. Pagination detection reads the effective template, so a seeded page placeholder enables iteration.
+- Seed request overrides use the same URL, header, and safe-value checks as the manifest request; seed values override legacy defaults and legacy values fill gaps.
 
 ## Break and fix log
 - 2026-11-27: Live validation returned HTTP 404 with the example slug. The source remains requires_slug and needs an active board slug for a meaningful probe.
