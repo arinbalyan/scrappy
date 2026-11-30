@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Arin Balyan
-// Last modified: 2026-11-29
+// Last modified: 2026-11-30
 
 //! Manifest-driven request building and response parsing.
 //!
@@ -16,13 +16,17 @@ use std::collections::BTreeMap;
 
 use crate::config::secret::Credential;
 use crate::fetching::{DEFAULT_TIMEOUT, Request, Response};
-use crate::parsing::Parser;
+use crate::parsing::bounded::{
+    BoundedRecords, limit_record_fields, parse_value, response_text, select_items,
+};
 use crate::parsing::html::HtmlParser;
 use crate::parsing::jobvite::JobviteParser;
 use crate::parsing::json::{
     ConfigurableJsonParser, EmbeddedJsonParser, JsonParser, record_from_aliases_with_default,
 };
+use crate::parsing::jsonld::JsonLdParser;
 use crate::parsing::rss::{PatternRssParser, RssParser};
+use crate::parsing::{ParseError, ParseLimits, Parser};
 use crate::sources::manifest::{MAX_SEED_VALUE_LENGTH, Manifest, RequestOptions, Seed};
 
 /// Runtime value used while expanding a manifest request template.
@@ -319,6 +323,23 @@ pub fn parse_response(
     manifest: &Manifest,
     response: &Response,
 ) -> Result<Vec<crate::parsing::Record>, AdapterError> {
+    Ok(parse_response_bounded(manifest, response)?.records)
+}
+
+/// Parse a bounded response and report when a parsing budget stopped early.
+///
+/// # Errors
+/// Returns `AdapterError` for an unsupported parser kind or a parser failure.
+#[expect(
+    clippy::too_many_lines,
+    reason = "parser dispatch mirrors the manifest parser list"
+)]
+pub fn parse_response_bounded(
+    manifest: &Manifest,
+    response: &Response,
+) -> Result<BoundedRecords, AdapterError> {
+    let limits = ParseLimits::default();
+    let text = response_text(response, limits).map_err(|reason| adapter_error(&reason.message))?;
     let options = manifest.parser_options.as_ref();
     let result = match manifest.parser.as_str() {
         "json" if options.is_some_and(|o| o.embedded.is_some()) => {
@@ -349,19 +370,14 @@ pub fn parse_response(
             let envelope = &options
                 .ok_or_else(|| error("missing parser options".to_owned()))?
                 .envelope;
-            let value: serde_json::Value =
-                serde_json::from_str(response.text().unwrap_or_default())
-                    .map_err(|reason| error(format!("invalid JSON payload: {reason}")))?;
+            let value = parse_value(&text, limits).map_err(|reason| error(reason.message))?;
             parse_envelope(manifest, options, &value, envelope, response)
         }
         "json" if manifest.field_aliases.is_some() => {
-            let value: serde_json::Value =
-                serde_json::from_str(response.text().unwrap_or_default())
-                    .map_err(|reason| error(format!("invalid JSON payload: {reason}")))?;
+            let value = parse_value(&text, limits).map_err(|reason| error(reason.message))?;
             let company =
                 options.and_then(|options| default_company(&value, &options.default_company_path));
-            let items = value
-                .as_array()
+            let items = select_items(&value, &[])
                 .ok_or_else(|| error("JSON payload is not an array".to_owned()))?;
             let names: std::collections::BTreeMap<String, Vec<String>> = manifest
                 .field_aliases
@@ -375,9 +391,19 @@ pub fn parse_response(
                 .filter_map(|item| {
                     record_from_aliases_with_default(item, Some(&names), company.as_deref())
                 })
+                .take(limits.max_records)
+                .map(|record| limit_record_fields(record, limits))
                 .collect())
         }
         "json" => JsonParser.parse(response),
+        "jsonld" => {
+            let aliases = manifest.field_aliases.as_ref().map(|map| {
+                map.iter()
+                    .map(|(field, alias)| (field.clone(), alias.names.clone()))
+                    .collect()
+            });
+            JsonLdParser::with_aliases(aliases).parse(response)
+        }
         "jobvite" => JobviteParser.parse(response),
         "rss" if options.is_some_and(|o| o.title_separator.is_some()) => {
             let opts = options.ok_or_else(|| error("missing parser options".to_owned()))?;
@@ -392,15 +418,7 @@ pub fn parse_response(
                 .selectors
                 .as_ref()
                 .ok_or_else(|| error("missing selectors".to_owned()))?;
-            HtmlParser::new(
-                selectors.item.clone().unwrap_or_default(),
-                selectors.title.clone().unwrap_or_default(),
-                selectors.company.clone().unwrap_or_default(),
-                selectors.url.clone().unwrap_or_default(),
-                selectors.url_attribute.clone().unwrap_or_default(),
-            )
-            .map_err(error)?
-            .parse(response)
+            parse_html(selectors, options)?.parse(response)
         }
         other => {
             return Err(error(format!(
@@ -410,14 +428,57 @@ pub fn parse_response(
         }
     };
     let mut records = result.map_err(|reason| adapter_error(&reason))?;
+    let mut stop_reason = None;
+    if records.len() > limits.max_records {
+        records.truncate(limits.max_records);
+        stop_reason = Some(ParseError::new("record limit reached"));
+    }
     for record in &mut records {
         record.resolve_relative_urls(&response.url);
     }
-    Ok(records)
+    Ok(BoundedRecords {
+        records,
+        stop_reason,
+    })
 }
 
 fn adapter_error(reason: &str) -> AdapterError {
     error(format!("response parse failed: {reason}"))
+}
+
+fn parse_html(
+    selectors: &crate::sources::manifest::Selectors,
+    options: Option<&crate::sources::manifest::ParserOptions>,
+) -> Result<HtmlParser, AdapterError> {
+    let parser = HtmlParser::new(
+        selectors.item.clone().unwrap_or_default(),
+        selectors.title.clone().unwrap_or_default(),
+        selectors.company.clone().unwrap_or_default(),
+        selectors.url.clone().unwrap_or_default(),
+        selectors.url_attribute.clone().unwrap_or_default(),
+    )
+    .map_err(error)?;
+    Ok(
+        match options.and_then(|options| options.html_fields.as_ref()) {
+            Some(fields) => parser.with_fields(
+                fields.attributes.clone(),
+                fields.markup.iter().cloned().collect(),
+            ),
+            None => parser,
+        },
+    )
+}
+
+/// Decode a response body as JSON once, with a sanitized diagnostic.
+///
+/// # Errors
+/// Returns `AdapterError` when the body is not valid UTF-8 or JSON.
+pub fn parse_json_body(
+    response: &crate::fetching::Response,
+) -> Result<serde_json::Value, AdapterError> {
+    let limits = ParseLimits::default();
+    let text = response_text(response, limits).map_err(|reason| adapter_error(&reason.message))?;
+    parse_value(&text, limits).map_err(|reason| adapter_error(&reason.message))
 }
 
 fn error(message: String) -> AdapterError {

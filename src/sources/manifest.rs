@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Arin Balyan
-// Last modified: 2026-11-29
+// Last modified: 2026-11-30
 
 //! Versioned source manifest schema.
 //!
@@ -138,6 +138,17 @@ pub struct Selectors {
     pub url_attribute: Option<String>,
 }
 
+/// Attribute-backed mapping for normalized HTML fields.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HtmlFields {
+    /// Attributes tried in order per normalized field.
+    #[serde(default)]
+    pub attributes: BTreeMap<String, Vec<String>>,
+    /// Fields whose selected value contains HTML markup.
+    #[serde(default)]
+    pub markup: Vec<String>,
+}
+
 /// Request settings that complete a manifest request template.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequestOptions {
@@ -270,6 +281,9 @@ pub struct ParserOptions {
     /// Embedded JSON extraction settings.
     #[serde(default)]
     pub embedded: Option<EmbeddedOptions>,
+    /// Attribute-backed HTML field mapping.
+    #[serde(default)]
+    pub html_fields: Option<HtmlFields>,
 }
 
 /// Declarative description of one source.
@@ -835,6 +849,46 @@ fn validate_parser_options(
             message: format!("manifest {} has invalid embedded JSON options", manifest.id),
         });
     }
+    if let Some(fields) = &options.html_fields {
+        validate_html_fields(manifest, fields)?;
+    }
+    Ok(())
+}
+
+fn validate_html_fields(manifest: &Manifest, fields: &HtmlFields) -> Result<(), ManifestError> {
+    const NAMES: [&str; 6] = [
+        "title",
+        "company",
+        "location",
+        "description",
+        "date_posted",
+        "job_url_direct",
+    ];
+    if fields.attributes.len() > MAX_MAPPING_ENTRIES || fields.markup.len() > MAX_MAPPING_ENTRIES {
+        return Err(ManifestError {
+            message: format!("manifest {} has too many HTML field rules", manifest.id),
+        });
+    }
+    for (name, names) in &fields.attributes {
+        if !NAMES.contains(&name.as_str())
+            || names.is_empty()
+            || names.len() > MAX_MAPPING_ENTRIES
+            || names.iter().any(|value| value.trim().is_empty())
+        {
+            return Err(ManifestError {
+                message: format!("manifest {} has an invalid HTML field {name}", manifest.id),
+            });
+        }
+    }
+    if fields
+        .markup
+        .iter()
+        .any(|name| !NAMES.contains(&name.as_str()))
+    {
+        return Err(ManifestError {
+            message: format!("manifest {} has an unknown HTML markup field", manifest.id),
+        });
+    }
     Ok(())
 }
 
@@ -1037,6 +1091,48 @@ fixtures = ["sample"]
         let error = parse(&text).unwrap_err();
         assert!(
             error.message.contains("unsafe provenance evidence"),
+            "{}",
+            error.message
+        );
+    }
+
+    #[test]
+    fn parses_html_field_mapping_options() {
+        let text = format!(
+            "{VALID}\n[parser_options.html_fields.attributes]\ntitle = [\"data-title\", \"aria-label\"]\n\
+             description = [\"data-description\"]\n\n[parser_options.html_fields]\nmarkup = [\"description\"]\n"
+        );
+        let manifest = parse(&text).expect("manifest parsed");
+        let fields = manifest
+            .parser_options
+            .and_then(|options| options.html_fields)
+            .expect("HTML fields present");
+        assert_eq!(
+            fields.attributes.get("title").map(Vec::as_slice),
+            Some(["data-title".to_owned(), "aria-label".to_owned()].as_slice())
+        );
+        assert_eq!(fields.markup, vec!["description".to_owned()]);
+    }
+
+    #[test]
+    fn rejects_unknown_html_field_name() {
+        let text = format!(
+            "{VALID}\n[parser_options.html_fields.attributes]\nunknown = [\"data-title\"]\n"
+        );
+        let error = parse(&text).unwrap_err();
+        assert!(
+            error.message.contains("invalid HTML field"),
+            "{}",
+            error.message
+        );
+    }
+
+    #[test]
+    fn rejects_unknown_html_markup_field() {
+        let text = format!("{VALID}\n[parser_options.html_fields]\nmarkup = [\"unknown\"]\n");
+        let error = parse(&text).unwrap_err();
+        assert!(
+            error.message.contains("unknown HTML markup field"),
             "{}",
             error.message
         );

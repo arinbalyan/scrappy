@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Arin Balyan
-// Last modified: 2026-11-29
+// Last modified: 2026-11-30
 
 //! Offline tests for the manifest-to-request-to-record path.
 
@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use scrappy::fetching::Response;
 use scrappy::sources::adapter::{
     AdapterError, Substitution, TemplateValues, build_effective_request, build_request,
-    parse_response, request_with,
+    parse_response, parse_response_bounded, request_with,
 };
 use scrappy::sources::manifest::{Seed, parse};
 
@@ -76,6 +76,56 @@ title = "h3"
 company = "span"
 url = "a"
 url_attribute = "href"
+"#;
+
+const JSONLD_SOURCE: &str = r#"
+version = 1
+id = "jsonld-source"
+name = "JSON-LD Source"
+family = "feeds_api"
+health = "working"
+request = "https://example.test/jobs"
+parser = "jsonld"
+fetcher = "plain"
+pagination = "none"
+profile = "none"
+requires_js = false
+requests_per_minute = 30
+max_concurrency = 2
+robots = "allow"
+attribution = "Example"
+"#;
+
+const HTML_FIELDS_SOURCE: &str = r#"
+version = 1
+id = "html-fields"
+name = "HTML Fields"
+family = "html_static"
+health = "working"
+request = "https://example.test/jobs"
+parser = "html"
+fetcher = "plain"
+pagination = "none"
+profile = "none"
+requires_js = false
+requests_per_minute = 30
+max_concurrency = 2
+robots = "allow"
+attribution = "Example"
+
+[selectors]
+item = ".job"
+title = "h3"
+company = "span"
+url = "a"
+url_attribute = "href"
+
+[parser_options.html_fields.attributes]
+title = ["data-title", "aria-label"]
+description = ["data-description"]
+
+[parser_options.html_fields]
+markup = ["description"]
 "#;
 
 const COMPOSITE: &str = r#"
@@ -313,6 +363,33 @@ fn html_sources_request_html_documents() {
 }
 
 #[test]
+fn jsonld_sources_parse_posting_blocks() {
+    let manifest = parse(JSONLD_SOURCE).expect("manifest parsed");
+    let request = build_request(&manifest, &TemplateValues::default()).expect("request built");
+    let body = br#"<script type="application/ld+json">{"@type":"https://schema.org/JobPosting","title":"Engineer","url":"https://example.test/1","hiringOrganization":{"name":"Acme"}}</script>"#;
+    let response =
+        Response::new(request.url, 200, BTreeMap::new(), body.to_vec()).expect("bounded response");
+    let records = parse_response(&manifest, &response).expect("records parsed");
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].title, "Engineer");
+    assert_eq!(records[0].company, "Acme");
+}
+
+#[test]
+fn html_sources_use_attribute_backed_fields() {
+    let manifest = parse(HTML_FIELDS_SOURCE).expect("manifest parsed");
+    let request = build_request(&manifest, &TemplateValues::default()).expect("request built");
+    let body = br"<div class='job' data-description='<p>Build &amp; ship</p>' aria-label='Engineer'><span>Acme</span><a href='/jobs/1'>Apply</a></div>";
+    let response =
+        Response::new(request.url, 200, BTreeMap::new(), body.to_vec()).expect("bounded response");
+    let records = parse_response(&manifest, &response).expect("records parsed");
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].title, "Engineer");
+    assert_eq!(records[0].company, "Acme");
+    assert_eq!(records[0].description.as_deref(), Some("Build & ship"));
+}
+
+#[test]
 fn credential_value_never_appears_in_errors() {
     let manifest = parse(TEMPLATED).expect("manifest parsed");
     let mut values = TemplateValues::default();
@@ -328,4 +405,72 @@ fn credential_value_never_appears_in_errors() {
         }
     );
     assert!(!error.message.contains("top-secret"));
+}
+
+#[test]
+fn deeply_nested_payload_is_skipped_without_leaking_body() {
+    let manifest = parse(SIMPLE).expect("manifest parsed");
+    let nested = format!("{}{}{}", r#"{"a":"#.repeat(65), "1", "}".repeat(65));
+    let body = format!(
+        r#"{{"jobs":[{{"title":"Engineer","company":"Acme","url":"https://example.test/1","extra":{nested}}}]}}"#
+    );
+    let response = Response::new(
+        "https://example.test/jobs",
+        200,
+        BTreeMap::new(),
+        body.into_bytes(),
+    )
+    .expect("bounded response");
+    let error = parse_response(&manifest, &response).unwrap_err();
+    assert_eq!(
+        error.message,
+        "response parse failed: nesting depth limit exceeded"
+    );
+    assert!(!error.message.contains("Engineer"));
+}
+
+#[test]
+fn malformed_json_diagnostic_omits_response_text() {
+    let manifest = parse(SIMPLE).expect("manifest parsed");
+    let body = br#"{"secret-marker":"top-secret",broken}"#;
+    let response = Response::new(
+        "https://example.test/jobs",
+        200,
+        BTreeMap::new(),
+        body.to_vec(),
+    )
+    .expect("bounded response");
+    let error = parse_response(&manifest, &response).unwrap_err();
+    assert_eq!(error.message, "response parse failed: invalid JSON payload");
+    assert!(!error.message.contains("top-secret"));
+}
+
+#[test]
+fn invalid_utf8_body_is_skipped_without_leaking_bytes() {
+    let manifest = parse(SIMPLE).expect("manifest parsed");
+    let response = Response::new(
+        "https://example.test/jobs",
+        200,
+        BTreeMap::new(),
+        vec![0xff, 0xfe],
+    )
+    .expect("bounded response");
+    let error = parse_response(&manifest, &response).unwrap_err();
+    assert_eq!(error.message, "response parse failed: invalid UTF-8 body");
+}
+
+#[test]
+fn bounded_parser_reports_partial_with_reason() {
+    let manifest = parse(SIMPLE).expect("manifest parsed");
+    let body = br#"[{"title":"Engineer","company":"Acme","url":"https://example.test/1"}]"#;
+    let response = Response::new(
+        "https://example.test/jobs",
+        200,
+        BTreeMap::new(),
+        body.to_vec(),
+    )
+    .expect("bounded response");
+    let result = parse_response_bounded(&manifest, &response).expect("bounded result");
+    assert_eq!(result.records.len(), 1);
+    assert!(result.stop_reason.is_none());
 }

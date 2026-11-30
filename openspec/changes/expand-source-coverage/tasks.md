@@ -17,12 +17,12 @@ Every Rust task MUST load `.codex/skills/ms-rust/SKILL.md` and the applicable gu
 
 ## 3. Parser foundations
 
-- [ ] 3.1 Add `ParseError` and `ParseLimits` in `src/parsing/mod.rs` and remove duplicate JSON parsing in `src/sources/adapter.rs`; verify existing JSON replay goldens are unchanged with `cargo test --locked`.
-- [ ] 3.2 Add `src/parsing/embedded.rs` and migrate script and assignment locators; verify embedded JSON edge fixtures replay with `cargo test --locked`.
-- [ ] 3.3 Wire and extend `src/parsing/jsonld.rs` with JobPosting type variants, nested traversal, field mapping, and skipped malformed blocks; verify JSON-LD fixtures produce expected records.
-- [ ] 3.4 Add `src/parsing/html_fragment.rs` and attribute-backed field mapping in `src/parsing/html.rs`; verify markup conversion and attribute fallback fixtures replay.
-- [ ] 3.5 Add `src/parsing/bounded.rs` with record, field, byte, and depth limits; verify cap and depth fixtures report partial or skip without panic.
-- [ ] 3.6 Update `tests/docs_parity.rs` canonical tree and `documentation/006-architecture.md`; verify `cargo test --locked docs_parity` passes with all new modules listed.
+- [x] 3.1 Add `ParseError` and `ParseLimits` in `src/parsing/mod.rs` and remove duplicate JSON parsing in `src/sources/adapter.rs`; verify existing JSON replay goldens are unchanged with `cargo test --locked`.
+- [x] 3.2 Add `src/parsing/embedded.rs` and migrate script and assignment locators; verify embedded JSON edge fixtures replay with `cargo test --locked`.
+- [x] 3.3 Wire and extend `src/parsing/jsonld.rs` with JobPosting type variants, nested traversal, field mapping, and skipped malformed blocks; verify JSON-LD fixtures produce expected records.
+- [x] 3.4 Add `src/parsing/html_fragment.rs` and attribute-backed field mapping in `src/parsing/html.rs`; verify markup conversion and attribute fallback fixtures replay.
+- [x] 3.5 Add `src/parsing/bounded.rs` with record, field, byte, and depth limits; verify cap and depth fixtures report partial or skip without panic.
+- [x] 3.6 Update `tests/docs_parity.rs` canonical tree and `documentation/006-architecture.md`; verify `cargo test --locked docs_parity` passes with all new modules listed.
 ## 4. Tier one source repair and seed expansion
 
 - [ ] 4.1 Repair `ats-rippling` seed and envelope and `manatal` route and envelope with fresh fixtures; verify both sources replay into corrected golden records offline.

@@ -50,6 +50,32 @@ alias or default_company_path value resolves, the parser uses "unknown" as the
 company instead of rejecting the record. Embedded JSON records follow the
 same rule.
 
+Parser dispatch stays with the adapter. src/parsing/embedded.rs locates JSON in
+script elements by identifier or data attribute, and locates assignment blobs
+by an identifier followed by an equals sign. Candidates are tried in document
+order until one parses. src/parsing/json.rs keeps field mapping and delegates
+blob location and bounded reads. src/parsing/jsonld.rs accepts JobPosting types
+as strings, arrays, or Schema.org IRIs, traverses nested objects and graphs,
+maps hiring organization, location, date, salary, and apply fields, and skips
+malformed blocks. src/parsing/html_fragment.rs converts marked JSON fields from
+markup to text, decodes entities, removes script and style content, and keeps
+line breaks; unmarked fields stay verbatim. src/parsing/html.rs tries selector
+text before configured attributes in declared order, and manifest validation
+rejects unknown field names. Manifest aliases override inferred field values.
+The adapter parses a JSON document once and shares the value with mapping, so
+a fixture replays through a single document parse. Embedded JSON and JSON-LD
+blobs are separate documents and are each parsed once.
+
+src/parsing/bounded.rs enforces ParseLimits while reading untrusted data. The
+defaults cap results at 1000 records, fields at 64 KiB, each response at the
+16 MiB fetching ceiling, and JSON nesting at 64 levels. An item over the byte
+ceiling, invalid UTF-8, or a deeply nested value yields a sanitized diagnostic
+with no response text. A record cap yields a partial result with a stop reason
+through parse_response_bounded; parse_response keeps the record-only contract
+for existing callers. Truncation stops at a UTF-8 boundary. These budgets keep
+ordinary fixtures unchanged while bounding allocation and output. Parser
+errors never include raw response text, addresses, or credential values.
+
 tests/docs_parity.rs checks the canonical tree from design.md: crate metadata,
 the skill file, all 16 numbered documents, subsystem modules, five manifest
 families, directory test targets, and each registered source's fixture set and

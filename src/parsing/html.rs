@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Arin Balyan
-// Last modified: 2026-11-27
+// Last modified: 2026-11-30
 
 //! CSS-selector HTML parsers.
 //!
@@ -8,8 +8,12 @@
 
 // Rust guideline compliant 2026-10-09
 
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+
 use scraper::{Html, Selector};
 
+use super::html_fragment;
 use super::{Parser, Record};
 use crate::fetching::Response;
 
@@ -21,6 +25,8 @@ pub struct HtmlParser {
     company_selector: String,
     url_selector: String,
     url_attribute: String,
+    attributes: BTreeMap<String, Vec<String>>,
+    markup: BTreeSet<String>,
 }
 
 impl HtmlParser {
@@ -55,7 +61,21 @@ impl HtmlParser {
             company_selector,
             url_selector,
             url_attribute,
+            attributes: BTreeMap::new(),
+            markup: BTreeSet::new(),
         })
+    }
+
+    /// Add ordered attribute fallbacks and markup conversion per field.
+    #[must_use]
+    pub fn with_fields(
+        mut self,
+        attributes: BTreeMap<String, Vec<String>>,
+        markup: std::collections::BTreeSet<String>,
+    ) -> Self {
+        self.attributes = attributes;
+        self.markup = markup;
+        self
     }
 }
 
@@ -72,12 +92,49 @@ impl Parser for HtmlParser {
             .map_err(|error| format!("invalid URL selector: {error}"))?;
         let mut records = Vec::new();
         for item in document.select(&items) {
-            let title = text_of(item, &titles);
-            let company = text_of(item, &companies);
+            let field = |name: &str, selector: Option<&Selector>| -> String {
+                let value = selector
+                    .and_then(|selector| selected(item, selector))
+                    .map_or_else(String::new, |node| node.text().collect::<String>());
+                let value = value.trim();
+                let value = if value.is_empty() {
+                    self.attributes
+                        .get(name)
+                        .and_then(|names| attribute_of_any(item, names))
+                        .unwrap_or_default()
+                } else {
+                    value.to_owned()
+                };
+                if self.markup.contains(name) {
+                    html_fragment::to_text(&value)
+                } else {
+                    value
+                }
+            };
+            let title = field("title", Some(&titles));
+            let company = field("company", Some(&companies));
             let url = attribute_of(item, &urls, &self.url_attribute);
-            if let Ok(record) = Record::new(url, title, company) {
-                records.push(record);
+            let Ok(mut record) = Record::new(url.clone(), title, company) else {
+                continue;
+            };
+            let location = field("location", None);
+            let description = field("description", None);
+            let date_posted = field("date_posted", None);
+            let direct = field("job_url_direct", None);
+            if !location.is_empty() {
+                record.location = Some(location);
             }
+            if !description.is_empty() {
+                record.description = Some(description);
+            }
+            if !date_posted.is_empty() {
+                record.date_posted = Some(date_posted);
+            }
+            if !direct.is_empty() {
+                record.job_url_direct = Some(direct);
+            }
+            record.apply_route = Some(super::classify_apply_route(None, Some(&url)));
+            records.push(record);
         }
         if records.is_empty() {
             return Err("no records matched the configured selectors".to_owned());
@@ -86,11 +143,13 @@ impl Parser for HtmlParser {
     }
 }
 
-fn text_of(root: scraper::ElementRef<'_>, selector: &Selector) -> String {
-    selected(root, selector)
-        .map_or_else(String::new, |node| node.text().collect::<String>())
-        .trim()
-        .to_owned()
+fn attribute_of_any(root: scraper::ElementRef<'_>, names: &[String]) -> Option<String> {
+    names.iter().find_map(|name| {
+        root.value()
+            .attr(name)
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+    })
 }
 
 fn attribute_of(root: scraper::ElementRef<'_>, selector: &Selector, name: &str) -> String {
@@ -116,7 +175,6 @@ fn selected<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeMap;
 
     #[test]
     fn parses_jobs_with_selectors() {
@@ -157,5 +215,78 @@ mod tests {
                 .unwrap_err()
                 .contains("invalid CSS selector")
         );
+    }
+
+    #[test]
+    fn title_comes_from_configured_attribute() {
+        let body = "<div class='job' data-title='Engineer' href='/jobs/1'><b>Acme</b></div>";
+        let response = Response::new(
+            "https://example.test/jobs",
+            200,
+            BTreeMap::new(),
+            body.as_bytes().to_vec(),
+        )
+        .expect("bounded response");
+        let parser = HtmlParser::new(".job", "h3", "b", ".job", "href")
+            .expect("valid selectors")
+            .with_fields(
+                BTreeMap::from([(
+                    "title".to_owned(),
+                    vec!["data-title".to_owned(), "aria-label".to_owned()],
+                )]),
+                BTreeSet::new(),
+            );
+        let records = parser.parse(&response).expect("records parsed");
+        assert_eq!(records[0].title, "Engineer");
+    }
+
+    #[test]
+    fn uses_second_attribute_when_first_is_absent() {
+        let body = "<div class='job' aria-label='Data' href='/jobs/2'><b>Labs</b></div>";
+        let response = Response::new(
+            "https://example.test/jobs",
+            200,
+            BTreeMap::new(),
+            body.as_bytes().to_vec(),
+        )
+        .expect("bounded response");
+        let parser = HtmlParser::new(".job", "h3", "b", ".job", "href")
+            .expect("valid selectors")
+            .with_fields(
+                BTreeMap::from([(
+                    "title".to_owned(),
+                    vec!["data-title".to_owned(), "aria-label".to_owned()],
+                )]),
+                BTreeSet::new(),
+            );
+        let records = parser.parse(&response).expect("records parsed");
+        assert_eq!(records[0].title, "Data");
+    }
+
+    #[test]
+    fn converts_marked_description_and_keeps_plain_fields() {
+        let body = "<div class='job' href='/jobs/3' data-description='<p>Build &amp; ship</p>' data-title='Engineer'><b>Acme</b></div>";
+        let response = Response::new(
+            "https://example.test/jobs",
+            200,
+            BTreeMap::new(),
+            body.as_bytes().to_vec(),
+        )
+        .expect("bounded response");
+        let parser = HtmlParser::new(".job", "h3", "b", ".job", "href")
+            .expect("valid selectors")
+            .with_fields(
+                BTreeMap::from([
+                    ("title".to_owned(), vec!["data-title".to_owned()]),
+                    (
+                        "description".to_owned(),
+                        vec!["data-description".to_owned()],
+                    ),
+                ]),
+                BTreeSet::from(["description".to_owned()]),
+            );
+        let records = parser.parse(&response).expect("records parsed");
+        assert_eq!(records[0].title, "Engineer");
+        assert_eq!(records[0].description.as_deref(), Some("Build & ship"));
     }
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Arin Balyan
-// Last modified: 2026-11-27
+// Last modified: 2026-11-30
 
 //! Shared parsers for fetched responses.
 //!
@@ -9,13 +9,73 @@
 
 // Rust guideline compliant 2026-10-09
 
+pub mod bounded;
+pub mod embedded;
 pub mod html;
+pub mod html_fragment;
 pub mod jobvite;
 pub mod json;
 pub mod jsonld;
 pub mod rss;
 
 use serde::{Deserialize, Serialize};
+
+/// Sanitized reason why a response or item could not be parsed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParseError {
+    /// Diagnostic with no response text, addresses, or credentials.
+    pub message: String,
+}
+
+impl ParseError {
+    /// Build a diagnostic from a fixed message.
+    #[must_use]
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for ParseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ParseError {}
+
+impl From<ParseError> for String {
+    fn from(error: ParseError) -> Self {
+        error.message
+    }
+}
+
+/// Default budgets applied while parsing untrusted response data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ParseLimits {
+    /// Maximum number of records in one result.
+    pub max_records: usize,
+    /// Maximum length of one normalized text field.
+    pub max_field_bytes: usize,
+    /// Maximum bytes of response text examined by one parser.
+    pub max_item_bytes: usize,
+    /// Maximum nesting depth of one JSON value.
+    pub max_depth: usize,
+}
+
+impl Default for ParseLimits {
+    fn default() -> Self {
+        Self {
+            // Keeps ordinary feeds intact while bounding output for a
+            // single response. See documentation/006-architecture.md.
+            max_records: 1000,
+            max_field_bytes: 64 * 1024,
+            max_item_bytes: crate::fetching::MAX_BODY_BYTES,
+            max_depth: 64,
+        }
+    }
+}
 
 /// Hosts owned by applicant tracking systems or job boards.
 ///

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Arin Balyan
-// Last modified: 2026-11-27
+// Last modified: 2026-11-30
 
 //! JSON feed and array parsers.
 //!
@@ -12,7 +12,9 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use super::{Parser, Record, classify_apply_route};
+use super::bounded::{as_object, limit_record_fields, parse_value, response_text, select_items};
+use super::embedded::{assignment_candidates, element_candidates};
+use super::{ParseLimits, Parser, Record, classify_apply_route};
 use crate::fetching::Response;
 
 /// Parser for JSON arrays and feed objects.
@@ -29,24 +31,17 @@ impl JsonParser {
 
 impl Parser for JsonParser {
     fn parse(&self, response: &Response) -> Result<Vec<Record>, String> {
-        let text = response.text()?;
-        let value: Value =
-            serde_json::from_str(text).map_err(|error| format!("invalid JSON payload: {error}"))?;
-        let items = match &value {
-            Value::Array(items) => items.as_slice(),
-            Value::Object(object) => object
-                .get("jobs")
-                .or_else(|| object.get("items"))
-                .and_then(Value::as_array)
-                .ok_or("JSON object has no jobs or items array")?,
-            _ => return Err("JSON payload is not an array or object".to_owned()),
-        };
+        let limits = ParseLimits::default();
+        let text = response_text(response, limits)?;
+        let value = parse_value(&text, limits)?;
+        let items = select_items(&value, &[])
+            .ok_or("JSON payload has no jobs or items array".to_owned())?;
         let mut records = Vec::with_capacity(items.len());
         for item in items {
             let Some(record) = record_from_value(item) else {
                 continue;
             };
-            records.push(record);
+            records.push(limit_record_fields(record, limits));
         }
         if records.is_empty() && !items.is_empty() {
             return Err("no records with title, company, and URL".to_owned());
@@ -55,7 +50,10 @@ impl Parser for JsonParser {
     }
 }
 
-fn nested<'a>(object: &'a serde_json::Map<String, Value>, path: &str) -> Option<&'a Value> {
+pub(crate) fn nested<'a>(
+    object: &'a serde_json::Map<String, Value>,
+    path: &str,
+) -> Option<&'a Value> {
     let mut segments = path.split('.');
     let mut current: &Value = object.get(segments.next()?)?;
     for segment in segments {
@@ -71,7 +69,10 @@ fn nested<'a>(object: &'a serde_json::Map<String, Value>, path: &str) -> Option<
     Some(current)
 }
 
-fn alias_field(object: &serde_json::Map<String, Value>, names: &[String]) -> Option<String> {
+pub(crate) fn alias_field(
+    object: &serde_json::Map<String, Value>,
+    names: &[String],
+) -> Option<String> {
     names.iter().find_map(|name| {
         nested(object, name)
             .and_then(Value::as_str)
@@ -503,27 +504,35 @@ impl EmbeddedJsonParser {
 
 impl Parser for EmbeddedJsonParser {
     fn parse(&self, response: &Response) -> Result<Vec<Record>, String> {
-        let text = response.text()?;
-        let blob = self
-            .element_id
-            .as_deref()
-            .and_then(|id| element_json(text, id))
-            .or_else(|| {
-                self.variable
-                    .as_deref()
-                    .and_then(|name| variable_json(text, name))
-            })
-            .ok_or("embedded JSON source not found")?;
-        let value: Value = serde_json::from_str(&blob)
-            .map_err(|error| format!("invalid embedded JSON: {error}"))?;
+        let limits = ParseLimits::default();
+        let text = response_text(response, limits)?;
+        let mut candidates = Vec::new();
+        if let Some(id) = self.element_id.as_deref() {
+            candidates.extend(element_candidates(&text, id));
+        }
+        if let Some(name) = self.variable.as_deref() {
+            candidates.extend(assignment_candidates(&text, name));
+        }
+        if candidates.is_empty() {
+            return Err("embedded JSON source not found".to_owned());
+        }
+        let mut parsed = None;
+        for blob in &candidates {
+            if let Ok(value) = parse_value(blob, limits) {
+                parsed = Some(value);
+                break;
+            }
+        }
+        let Some(value) = parsed else {
+            return Err("no valid embedded JSON candidate".to_owned());
+        };
         let selected = if self.path.is_empty() {
             &value
         } else {
             envelope(&value, &self.path).ok_or("embedded JSON envelope not found")?
         };
         let items: Vec<&Value> = if let Some(item_type) = &self.item_type {
-            selected
-                .as_object()
+            as_object(selected)
                 .ok_or("embedded JSON envelope is not an object")?
                 .values()
                 .filter(|item| {
@@ -553,7 +562,7 @@ impl Parser for EmbeddedJsonParser {
                 self.url_from.as_deref(),
                 self.url_prefix.as_deref(),
             ) {
-                records.push(record);
+                records.push(limit_record_fields(record, limits));
             }
         }
         if records.is_empty() && !items.is_empty() {
@@ -561,54 +570,6 @@ impl Parser for EmbeddedJsonParser {
         }
         Ok(records)
     }
-}
-
-fn element_json(text: &str, id: &str) -> Option<String> {
-    let marker = format!("id=\"{id}\"");
-    let index = text.find(&marker)?;
-    let tail = &text[index + marker.len()..];
-    let start = tail.find('>')? + 1;
-    let content = &tail[start..];
-    let end = content.find("</script>").unwrap_or(content.len());
-    let chunk = content[..end].trim();
-    (chunk.starts_with('{') || chunk.starts_with('[')).then(|| chunk.to_owned())
-}
-
-fn variable_json(text: &str, name: &str) -> Option<String> {
-    let marker = format!("var {name} =");
-    let index = text
-        .find(&marker)
-        .or_else(|| text.find(&format!("let {name} =")))?;
-    let tail = &text[index..];
-    let start = tail.find(['{', '['])?;
-    let mut depth = 0usize;
-    let mut in_string = false;
-    let mut escaped = false;
-    for (offset, byte) in tail.as_bytes()[start..].iter().copied().enumerate() {
-        if in_string {
-            if escaped {
-                escaped = false;
-            } else if byte == b'\\' {
-                escaped = true;
-            } else if byte == b'"' {
-                in_string = false;
-            }
-            continue;
-        }
-        match byte {
-            b'"' => in_string = true,
-            b'{' | b'[' => depth += 1,
-            b'}' | b']' => {
-                depth = depth.checked_sub(1)?;
-                if depth == 0 {
-                    let end = start + offset + 1;
-                    return Some(tail[start..end].to_owned());
-                }
-            }
-            _ => {}
-        }
-    }
-    None
 }
 
 fn resolve_refs(item: &Value, root: &Value) -> Value {
@@ -700,12 +661,11 @@ impl ConfigurableJsonParser {
 
 impl Parser for ConfigurableJsonParser {
     fn parse(&self, response: &Response) -> Result<Vec<Record>, String> {
-        let text = response.text()?;
-        let value: Value =
-            serde_json::from_str(text).map_err(|error| format!("invalid JSON payload: {error}"))?;
-        let selected = envelope(&value, &self.path)
+        let limits = ParseLimits::default();
+        let text = response_text(response, limits)?;
+        let value = parse_value(&text, limits)?;
+        let items = select_items(&value, &self.path)
             .ok_or_else(|| format!("JSON envelope {} not found", self.path.join(".")))?;
-        let items = selected.as_array().ok_or("JSON envelope is not an array")?;
         let mut records = Vec::with_capacity(items.len());
         for item in items {
             if let Some(record) = record_from_aliases_with_url(
@@ -715,7 +675,7 @@ impl Parser for ConfigurableJsonParser {
                 self.url_from.as_deref(),
                 self.url_prefix.as_deref(),
             ) {
-                records.push(record);
+                records.push(limit_record_fields(record, limits));
             }
         }
         if records.is_empty() && !items.is_empty() {
