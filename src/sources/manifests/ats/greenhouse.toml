@@ -13,7 +13,7 @@ requests_per_minute = 30
 max_concurrency = 1
 robots = "allow public board endpoints; skip challenged or access-controlled boards"
 attribution = "Greenhouse"
-slugs = ["gitlab"]
+slugs = ["gitlab", "stripe", "figma", "airbnb", "vercel", "databricks", "spacex", "andurilindustries"]
 fixtures = ["greenhouse"]
 
 [field_aliases.title]

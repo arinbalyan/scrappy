@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<rss version="2.0"><channel><title>Chargebee</title>
-<item><title>Backend Engineer</title><link>https://chargebee.hire.trakstar.com/openings/701</link><description>Build APIs.</description><pubDate>Wed, 26 Nov 2026 00:00:00 +0000</pubDate></item>
-<item><title>Platform Engineer</title><link>https://chargebee.hire.trakstar.com/openings/702</link><description>Operate clusters.</description><pubDate>Wed, 26 Nov 2026 00:00:00 +0000</pubDate></item>
+<rss version="2.0"><channel><title>Harbor Labs</title>
+<link>https://whatfix101.hire.trakstar.com/</link>
+<description>Current openings from Harbor Labs.</description>
+<lastBuildDate>Mon, 30 Nov 2026 00:00:00 +0000</lastBuildDate>
+<item><title>Backend Engineer</title><link>https://whatfix101.hire.trakstar.com/openings/701</link><description>Build APIs.</description><pubDate>Mon, 30 Nov 2026 00:00:00 +0000</pubDate></item>
+<item><title>Platform Engineer</title><link>https://whatfix101.hire.trakstar.com/openings/702</link><description>Operate clusters.</description><pubDate>Fri, 27 Nov 2026 00:00:00 +0000</pubDate></item>
 </channel></rss>

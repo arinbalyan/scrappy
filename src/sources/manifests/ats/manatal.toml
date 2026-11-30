@@ -3,7 +3,7 @@ id = "manatal"
 name = "Manatal"
 family = "ats"
 health = "stale"
-request = "https://api.manatal.com/open/v1/career-page/{slug}/jobs/"
+request = "https://api.careers-page.com/open/v1/career-pages/{slug}/job-posts"
 parser = "json"
 fetcher = "plain"
 pagination = "none"
@@ -13,7 +13,7 @@ requests_per_minute = 30
 max_concurrency = 1
 robots = "allow public career page API endpoints"
 attribution = "Manatal"
-slugs = ["example-co"]
+slugs = ["manatal"]
 fixtures = ["manatal"]
 
 [request_options.headers]
@@ -21,7 +21,7 @@ accept = "application/json"
 user-agent = "Mozilla/5.0"
 
 [parser_options]
-envelope = ["results"]
+envelope = ["items"]
 
 [field_aliases.title]
 names = ["position_name"]

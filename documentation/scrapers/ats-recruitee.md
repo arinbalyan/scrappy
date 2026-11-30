@@ -2,7 +2,7 @@
 
 Source id: ats-recruitee
 Family: ats
-Health: requires_slug
+Health: working
 Endpoint: GET https://{slug}.recruitee.com/api/offers
 Parser: json
 Fetcher: plain
@@ -12,7 +12,7 @@ Concurrency: 1
 Robots: allow public board endpoints; challenged or access-controlled boards are skipped
 Attribution: Recruitee
 Credentials: none
-Slugs: example-co (seed placeholder)
+Slugs: bunq, helloprint, transperfect
 
 ## Behavior
 
@@ -30,11 +30,13 @@ Slugs: example-co (seed placeholder)
 - A board with no parseable offers is treated as empty rather than an error.
 
 ## Break and fix log
+- 2026-11-30: Added the verified `helloprint` and `transperfect` seeds alongside `bunq` and removed the example-co placeholder from the documentation. Evidence: `documentation/audits/slug-verification-2026-11-27.md`.
 - 2026-11-27: Live validation returned HTTP 404 with the example slug. The source remains requires_slug and needs an active board slug for a meaningful probe.
 
 - 2026-11-26: Ported the offers JSON response with a slug manifest and synthetic fixture. The source stays requires_slug because a board slug must be supplied before a request can be built.
 
 ## Live seed verification
 
+- 2026-11-27: direct probes returned 19 offers for `bunq`, 9 for `helloprint`, and 802 for `transperfect`.
 - 2026-11-27: verified live seed `bunq` through the manifest adapter, returning 19 records.
 - The manifest now ships this verified seed and is declared working. Re-probe when the tenant board moves.

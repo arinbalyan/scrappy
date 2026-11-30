@@ -1,6 +1,6 @@
 {
   "method": "GET",
-  "url": "https://api.manatal.com/open/v1/career-page/{slug}/jobs/",
+  "url": "https://api.careers-page.com/open/v1/career-pages/{slug}/job-posts",
   "headers": {
     "accept": "application/json",
     "user-agent": "Mozilla/5.0"

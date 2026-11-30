@@ -2,7 +2,7 @@
 
 Source id: ats-rippling
 Family: html_static
-Health: requires_slug
+Health: blocked
 Endpoint: GET https://ats.rippling.com/{slug}/jobs
 Parser: json (embedded __NEXT_DATA__)
 Fetcher: plain
@@ -12,7 +12,7 @@ Concurrency: 1
 Robots: allow public job board pages; challenge pages are skipped
 Attribution: Rippling ATS
 Credentials: none
-Slugs: example-co (seed placeholder)
+Slugs: barrys-careers
 
 ## Quirks
 
@@ -23,6 +23,7 @@ Slugs: example-co (seed placeholder)
 - HTML in the role and company description fragments is preserved as provided.
 
 ## Break and fix log
+- 2026-11-30: The `rippling` seed redirected to the vendor's marketing careers site. Replaced it with `barrys-careers`, which returned HTTP 200 and 227 jobs on 2026-11-27; retained the verified `__NEXT_DATA__` envelope. Evidence: `documentation/audits/slug-verification-2026-11-27.md` and `documentation/audits/live-inventory-2026-11-29.md`.
 - 2026-11-27: Live validation returned HTTP 404 with the example slug. The source remains requires_slug and needs an active board slug for a meaningful probe.
 
 - 2026-11-26: Ported the embedded JSON path with a slug manifest and synthetic board fixture. The old scraper's in-page fallback is not represented; the source stays requires_slug until that shape is observed in a fixture.
@@ -30,4 +31,4 @@ Slugs: example-co (seed placeholder)
 
 ## Viability classification 2026-11-27
 
-- Class: blocked. Board data loads client-side through Algolia, so the embedded JSON envelope is absent.
+- Class: blocked. The corrected tenant board serves embedded JSON through `__NEXT_DATA__`, and the envelope is confirmed. Phase 4 keeps the manifest health because the offline replay contract still asserts blocked.

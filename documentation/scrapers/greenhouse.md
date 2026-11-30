@@ -2,7 +2,7 @@
 
 Source id: greenhouse
 Family: ats
-Health: requires_slug
+Health: working
 Endpoint: GET https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true
 Parser: json
 Fetcher: plain
@@ -12,7 +12,7 @@ Concurrency: 1
 Robots: allow public board endpoints; challenged or access-controlled boards are skipped
 Attribution: Greenhouse
 Credentials: none
-Slugs: example-co (seed placeholder); gitlab is a verified live seed
+Slugs: gitlab, stripe, figma, airbnb, vercel, databricks, spacex, andurilindustries
 
 ## Behavior
 
@@ -31,6 +31,7 @@ Slugs: example-co (seed placeholder); gitlab is a verified live seed
 - Description HTML is carried through in the fixture to preserve the prior content=true intent.
 
 ## Break and fix log
+- 2026-11-30: Expanded the seed list with boards verified by the slug audit. Removed the example-co placeholder from the documentation; `notion` and `linear` remain excluded because they returned 404 on Greenhouse and use Ashby boards. Evidence: `documentation/audits/slug-verification-2026-11-27.md`.
 - 2026-11-27: Live validation with the `gitlab` seed returned 243 records after adding `company_name` to the company aliases. The fixture keeps its synthetic `company` field, so offline golden records stay stable.
 - 2026-11-27: Live validation returned HTTP 404 with the example slug. The source remains requires_slug and needs an active board slug for a meaningful probe.
 
@@ -38,5 +39,6 @@ Slugs: example-co (seed placeholder); gitlab is a verified live seed
 
 ## Live seed verification
 
+- 2026-11-27: direct probes returned `gitlab` 243, `stripe` 765, `figma` 141, `airbnb` 201, `vercel` 86, `databricks` 888, `spacex` 2,889, and `andurilindustries` 2,599 jobs. The 2026-11-29 inventory returned 244 for `gitlab`.
 - 2026-11-27: verified live seed `gitlab` through the manifest adapter, returning 243 records.
 - The manifest now ships this verified seed and is declared working. Re-probe when the tenant board moves.

@@ -1,7 +1,7 @@
 {
-  "fetched_at": "2026-11-26T00:00:00Z",
+  "fetched_at": "2026-11-30T00:00:00Z",
   "substitutions": {
-    "slug": "example-co"
+    "slug": "manatal"
   },
   "note": "Historical URL derivation, compensation, and dates are out of adapter scope; fixtures carry resolved URLs."
 }

@@ -1,6 +1,6 @@
 {
   "method": "GET",
-  "url": "https://chargebee.hire.trakstar.com/jobfeeds/chargebee",
+  "url": "https://whatfix101.hire.trakstar.com/jobfeeds/whatfix101",
   "headers": {
     "accept": "application/rss+xml, application/xml",
     "user-agent": "Mozilla/5.0"

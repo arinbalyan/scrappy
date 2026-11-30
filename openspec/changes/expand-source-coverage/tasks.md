@@ -25,9 +25,9 @@ Every Rust task MUST load `.codex/skills/ms-rust/SKILL.md` and the applicable gu
 - [x] 3.6 Update `tests/docs_parity.rs` canonical tree and `documentation/006-architecture.md`; verify `cargo test --locked docs_parity` passes with all new modules listed.
 ## 4. Tier one source repair and seed expansion
 
-- [ ] 4.1 Repair `ats-rippling` seed and envelope and `manatal` route and envelope with fresh fixtures; verify both sources replay into corrected golden records offline.
-- [ ] 4.2 Expand vetted seeds for `greenhouse`, `ats-recruitee`, `ats-trakstar`, and `ats-oracle`, removing empty candidates; verify registry validation and golden replay pass.
-- [ ] 4.3 Record dated break and fix entries and seed evidence in each affected `documentation/scrapers/<source_id>.md`; verify docs parity and generated `documentation/005-status.md` match manifest health.
+- [x] 4.1 Repair `ats-rippling` seed and envelope and `manatal` route and envelope with fresh fixtures; verify both sources replay into corrected golden records offline.
+- [x] 4.2 Expand vetted seeds for `greenhouse`, `ats-recruitee`, `ats-trakstar`, and `ats-oracle`, removing empty candidates; verify registry validation and golden replay pass.
+- [x] 4.3 Record dated break and fix entries and seed evidence in each affected `documentation/scrapers/<source_id>.md`; verify docs parity and generated `documentation/005-status.md` match manifest health.
 ## 5. Tier two composite sources
 
 - [ ] 5.1 Add composite tuples for `ats-workday` using the existing POST pattern; verify fixture replay renders host, tenant, site, and body correctly.

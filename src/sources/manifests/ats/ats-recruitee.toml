@@ -13,7 +13,7 @@ requests_per_minute = 30
 max_concurrency = 1
 robots = "allow public board endpoints; skip challenged or access-controlled boards"
 attribution = "Recruitee"
-slugs = ["bunq"]
+slugs = ["bunq", "helloprint", "transperfect"]
 fixtures = ["ats-recruitee"]
 
 [field_aliases.title]

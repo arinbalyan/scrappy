@@ -13,7 +13,7 @@ requests_per_minute = 30
 max_concurrency = 1
 robots = "allow public opening endpoints"
 attribution = "Trakstar"
-slugs = ["chargebee"]
+slugs = ["whatfix101"]
 fixtures = ["ats-trakstar"]
 
 [request_options.headers]
