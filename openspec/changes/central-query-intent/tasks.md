@@ -40,7 +40,7 @@
 
 - [x] 7.1 Run one opt-in live validation with a real software engineering search and record per-source jobs, emails, timings, and failures; verify stdout parses as NDJSON and stderr contains the report. Add count-only email fields to the shared audit report so per-source email stats can be recorded without retaining addresses.
 - [x] 7.2 Compare live response counts with the earlier health sweep and record findings in the change report without naming external projects; verify the report contains no secret values and no addresses.
-- [ ] 7.3 Present results to the user for review before any merge to `oculus`; verify no merge occurs in this change.
+- [x] 7.3 Present results to the user for review before any merge to `oculus`; verify no merge occurs in this change.
 
 ## Workflow follow-up
 
