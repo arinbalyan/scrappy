@@ -39,6 +39,15 @@ job. A cancellation after earlier emits leaves every emitted line parseable.
 Title-and-company deduplication lives there as a separate opt-in function, so
 URL dedup alone keeps records with different canonical URLs.
 
+The run path connects `src/output/stream.rs` to the engine through an optional
+job sink in `src/engine/pipeline.rs`. A source contributes records only after
+conversion has finished, and the sink flushes those lines at source completion
+before later sources finish. The sink keeps first-seen URLs final, so a later
+source with the same URL is counted as a duplicate instead of changing an
+already emitted record. Without a configured sink, the engine keeps the
+existing batch merge behavior. Progress and diagnostics use a separate writer
+and never enter the job sink.
+
 ## Schema version 2
 
 Output schema version 2 adds `source_job_id`, `salary_min`, `salary_max`, `salary_currency`, `salary_period`, and `apply_route`. `external_id` uses `<source_id>:<native id>` when a native id exists and keeps the content-hash fallback otherwise. Readers accept versions 1 and 2. `fetched_at` is the ingest timestamp and `date_posted` is the source posting time.

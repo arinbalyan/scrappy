@@ -12,8 +12,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use scrappy::config::Config;
+use scrappy::config::query_intent;
 use scrappy::config::secret::credential;
+use scrappy::config::{Config, OneOrMany};
+use scrappy::engine::limits::ResultPolicy;
 use scrappy::engine::pipeline::{self, RunInput, now_utc};
 use scrappy::fetching::plain::PlainFetcher;
 use scrappy::metrics::{self, AuditReport};
@@ -155,6 +157,22 @@ fn selected_manifests() -> Vec<Manifest> {
         .collect()
 }
 
+fn live_query() -> scrappy::config::query_intent::JobQuery {
+    let raw = std::env::var("SCRAPPY_LIVE_SEARCH").unwrap_or_default();
+    let terms = raw
+        .split(',')
+        .map(str::trim)
+        .filter(|term| !term.is_empty())
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let config = Config {
+        search: (!terms.is_empty()).then_some(OneOrMany::Many(terms)),
+        email_discovery: Some(true),
+        ..Config::default()
+    };
+    query_intent::from_config(&config)
+}
+
 fn live_only_sources() -> Option<BTreeSet<String>> {
     let value = std::env::var("SCRAPPY_LIVE_ONLY").ok()?;
     let ids = value
@@ -173,12 +191,6 @@ fn value_map(selected: &[Manifest]) -> BTreeMap<String, TemplateValues> {
         let mut values = substitutions(&dir);
         if let Some(slug) = frozen_slug(&dir, manifest).or_else(|| live_slug(manifest)) {
             values.slug = Some(slug);
-        }
-        for (name, value) in &manifest.query_defaults {
-            values
-                .query
-                .entry(name.clone())
-                .or_insert_with(|| value.clone());
         }
         all_values.insert(manifest.id.clone(), values);
     }
@@ -232,6 +244,7 @@ fn timing_summary(rows: &[scrappy::metrics::AuditSourceRow]) -> TimingSummary {
 #[ignore = "requires live network access and egress"]
 async fn harvest_live_records_and_contacts() {
     let selected = selected_manifests();
+    let query = live_query();
     let mut registry = Registry::new();
     for manifest in &selected {
         registry.insert(manifest.clone());
@@ -247,7 +260,12 @@ async fn harvest_live_records_and_contacts() {
             email_discovery: Some(true),
             ..Config::default()
         },
+        query,
         values: value_map(&selected),
+        policy: ResultPolicy {
+            fail_open: true,
+            ..ResultPolicy::default()
+        },
         ..RunInput::default()
     };
     let fetcher = PlainFetcher::new().with_timeout(Duration::from_secs(15));

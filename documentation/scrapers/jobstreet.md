@@ -31,6 +31,9 @@ Slugs: none
 - Missing location produces a null location field.
 
 ## Break and fix log
+
+2026-11-30: Removed manifest query defaults. Page and pagesize use central
+technical defaults; keywords and location come from the resolved search intent.
 - 2026-11-27: Live validation returned HTTP 200 but the JSON payload was not an array. SEEK v5 still serves `/api/jobsearch/v5/search` with `siteKey=MY-Main` and returns rows under `data` with a `totalCount`. Added the `data` envelope to the manifest and wrapped the fixture; golden records are unchanged.
 
 - 2026-11-27: Replay showed SEEK rows now carry location under `locations.0.label`. Added that alias ahead of `location`. The opaque `solMetadata.token` was rejected as a URL because it is not an http link.

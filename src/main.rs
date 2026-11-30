@@ -10,6 +10,7 @@ use std::path::Path;
 
 use scrappy::cli::{self, Cli, CommandKind, ConfigAction};
 use scrappy::config::file as config_file;
+use scrappy::config::query_intent;
 use scrappy::config::{self, Config, OneOrMany, validate};
 use scrappy::engine::contract::{self, EXIT_OK, EXIT_USAGE};
 use scrappy::engine::pipeline;
@@ -99,6 +100,7 @@ fn dispatch_run(args: &cli::RunArgs) -> Result<i32, String> {
     let input = pipeline::RunInput {
         sources: args.source.clone(),
         fetched_at: pipeline::now_utc(),
+        query: query_intent::from_config(&config),
         config,
         values: runtime_values(&registry, &secrets),
         ..pipeline::RunInput::default()
@@ -127,14 +129,13 @@ fn runtime_values(
 ) -> BTreeMap<String, scrappy::sources::adapter::TemplateValues> {
     let mut values = BTreeMap::new();
     for manifest in registry.iter() {
-        let mut template = scrappy::sources::adapter::TemplateValues {
+        let template = scrappy::sources::adapter::TemplateValues {
             slug: manifest.slugs.first().cloned(),
             tenant: manifest.tenant.clone(),
             site: manifest.site.clone(),
             credentials: secrets.values(&manifest.credentials),
             ..scrappy::sources::adapter::TemplateValues::default()
         };
-        template.query.extend(manifest.query_defaults.clone());
         values.insert(manifest.id.clone(), template);
     }
     values
@@ -199,6 +200,7 @@ fn run_with_config(
     let input = pipeline::RunInput {
         sources,
         fetched_at: pipeline::now_utc(),
+        query: query_intent::from_config(&config),
         config,
         values: runtime_values(&registry, &secrets),
         ..pipeline::RunInput::default()

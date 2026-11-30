@@ -9,9 +9,32 @@
 // Rust guideline compliant 2026-10-09
 
 use std::collections::BTreeSet;
+use std::fmt::Debug;
 use std::io::{self, Write};
+use std::sync::{Arc, Mutex};
 
 use super::record::Job;
+
+/// Destination for finalized job records during a run.
+pub trait JobSink: Debug + Send {
+    /// Emit one final job.
+    ///
+    /// # Errors
+    /// Returns an I/O error when the destination rejects the record.
+    fn emit(&mut self, job: &Job) -> io::Result<()>;
+
+    /// Record a job skipped by a cap or dedup rule.
+    fn skip(&mut self, count: usize);
+
+    /// Access the concrete destination for test inspection.
+    fn as_any(&self) -> &dyn std::any::Any;
+
+    /// Copy bytes written by this sink for inspection.
+    fn bytes(&self) -> Vec<u8>;
+}
+
+/// Shared handle to a destination used by one run.
+pub type SharedSink = Arc<Mutex<dyn JobSink + Send>>;
 
 /// A stream that emits one complete line per job and flushes each line.
 #[derive(Debug)]
@@ -19,6 +42,24 @@ pub struct Stream<W: Write> {
     out: W,
     emitted: usize,
     skipped: usize,
+}
+
+/// Bytes written so far by a sink, copied for inspection.
+pub trait SinkBytes {
+    /// Return a copy of the bytes currently buffered in the sink.
+    fn sink_bytes(&self) -> Vec<u8>;
+}
+
+impl SinkBytes for Vec<u8> {
+    fn sink_bytes(&self) -> Vec<u8> {
+        self.clone()
+    }
+}
+
+impl<W: Write + SinkBytes> SinkBytes for Stream<W> {
+    fn sink_bytes(&self) -> Vec<u8> {
+        self.out.sink_bytes()
+    }
 }
 
 impl<W: Write> Stream<W> {
@@ -63,6 +104,24 @@ impl<W: Write> Stream<W> {
     #[must_use]
     pub fn into_inner(self) -> W {
         self.out
+    }
+}
+
+impl<W: Write + Debug + Send + SinkBytes + 'static> JobSink for Stream<W> {
+    fn emit(&mut self, job: &Job) -> io::Result<()> {
+        Stream::emit(self, job)
+    }
+
+    fn skip(&mut self, count: usize) {
+        Stream::skip(self, count);
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        self.sink_bytes()
     }
 }
 

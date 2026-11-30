@@ -132,6 +132,12 @@ pub struct AuditSourceRow {
     pub elapsed_ms: u64,
     /// Allowlisted stop token.
     pub stop_reason: StopReason,
+    /// Observed email mentions in jobs emitted from this source.
+    pub email_mentions: usize,
+    /// Jobs emitted from this source with at least one observed email.
+    pub jobs_with_emails: usize,
+    /// Distinct email domains among jobs emitted from this source.
+    pub email_domains: usize,
     /// Aggregate domain frequencies.
     pub domains: BTreeMap<String, usize>,
 }
@@ -157,6 +163,12 @@ pub struct AuditTotals {
     pub bytes: usize,
     /// Wall time spent on the run.
     pub elapsed_ms: u64,
+    /// Observed email mentions across all jobs.
+    pub email_mentions: usize,
+    /// Merged jobs with at least one observed email.
+    pub jobs_with_emails: usize,
+    /// Distinct email domains across all jobs.
+    pub email_domains: usize,
 }
 
 /// Privacy-safe audit report derived from a run and its jobs.
@@ -195,15 +207,28 @@ pub fn aggregate(
 ) -> AuditReport {
     let generated_at = safe_text(generated_at);
     let mut domains: BTreeMap<String, usize> = BTreeMap::new();
+    let mut all_email_domains: BTreeSet<String> = BTreeSet::new();
+    let mut total_email_mentions = 0;
+    let mut total_jobs_with_emails = 0;
     for job in jobs {
         let mut seen = BTreeSet::new();
+        let mut job_email_domains = BTreeSet::new();
+        let mut job_email_mentions = 0;
         if let Some(domain) = job.company_domain.as_deref() {
             seen.insert(normalize_domain(domain));
         }
         for email in &job.emails {
+            job_email_mentions += 1;
             if let Some((_, domain)) = email.addr.rsplit_once('@') {
-                seen.insert(normalize_domain(domain));
+                let domain = normalize_domain(domain);
+                seen.insert(domain.clone());
+                job_email_domains.insert(domain);
             }
+        }
+        total_email_mentions += job_email_mentions;
+        if job_email_mentions > 0 {
+            total_jobs_with_emails += 1;
+            all_email_domains.extend(job_email_domains);
         }
         for domain in seen {
             *domains.entry(domain).or_insert(0) += 1;
@@ -231,6 +256,9 @@ pub fn aggregate(
         totals.skipped += report.skipped_invalid + report.skipped_duplicate;
         totals.bytes += report.bytes;
         totals.elapsed_ms = totals.elapsed_ms.saturating_add(report.elapsed_ms);
+        totals.email_mentions = total_email_mentions;
+        totals.jobs_with_emails = total_jobs_with_emails;
+        totals.email_domains = all_email_domains.len();
         sources.push(AuditSourceRow {
             source_id: report.source_id.clone(),
             family,
@@ -247,6 +275,9 @@ pub fn aggregate(
             bytes: report.bytes,
             elapsed_ms: report.elapsed_ms,
             stop_reason,
+            email_mentions: email_mentions_for(&report.source_id, jobs),
+            jobs_with_emails: jobs_with_emails_for(&report.source_id, jobs),
+            email_domains: email_domains_for(&report.source_id, jobs).len(),
             domains: domains_for(&report.source_id, jobs),
         });
     }
@@ -289,6 +320,38 @@ fn domains_for(source_id: &str, jobs: &[Job]) -> BTreeMap<String, usize> {
         }
     }
     result
+}
+
+fn source_jobs<'a>(source_id: &str, jobs: &'a [Job]) -> Vec<&'a Job> {
+    jobs.iter()
+        .filter(|job| job.source_ids.iter().any(|id| id == source_id))
+        .collect()
+}
+
+fn email_mentions_for(source_id: &str, jobs: &[Job]) -> usize {
+    source_jobs(source_id, jobs)
+        .iter()
+        .map(|job| job.emails.len())
+        .sum()
+}
+
+fn jobs_with_emails_for(source_id: &str, jobs: &[Job]) -> usize {
+    source_jobs(source_id, jobs)
+        .iter()
+        .filter(|job| !job.emails.is_empty())
+        .count()
+}
+
+fn email_domains_for(source_id: &str, jobs: &[Job]) -> BTreeSet<String> {
+    let mut domains = BTreeSet::new();
+    for job in source_jobs(source_id, jobs) {
+        for email in &job.emails {
+            if let Some((_, domain)) = email.addr.rsplit_once('@') {
+                domains.insert(normalize_domain(domain));
+            }
+        }
+    }
+    domains
 }
 
 fn normalize_domain(domain: &str) -> String {
@@ -433,6 +496,7 @@ attribution = "Example"
             emitted,
             skipped_invalid: 1,
             skipped_duplicate: 0,
+            skipped_classification: 0,
             bytes: 512,
             elapsed_ms: 24,
             stop_reason: reason.to_owned(),
@@ -565,6 +629,12 @@ attribution = "Example"
         assert_eq!(result.sources[0].stop_reason, StopReason::Other);
         assert_eq!(result.sources[0].domains["example.test"], 1);
         assert_eq!(result.top_domains[0].domain, "example.test");
+        assert_eq!(result.sources[0].email_mentions, 1);
+        assert_eq!(result.sources[0].jobs_with_emails, 1);
+        assert_eq!(result.sources[0].email_domains, 1);
+        assert_eq!(result.totals.email_mentions, 1);
+        assert_eq!(result.totals.jobs_with_emails, 1);
+        assert_eq!(result.totals.email_domains, 1);
     }
 
     #[test]

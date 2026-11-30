@@ -23,6 +23,7 @@ Attribution: We Work Remotely
 
 - A title without the separator leaves the whole title as the job title and an empty company.
 - The parser derives no location from the custom region and country tags.
+- This feed is a member of the central `@tech` source set. Emitted items stop at the effective result cap.
 
 ## Break and fix log
 

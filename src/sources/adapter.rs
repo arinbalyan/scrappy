@@ -14,6 +14,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::config::query_intent::JobQuery;
 use crate::config::secret::Credential;
 use crate::fetching::{DEFAULT_TIMEOUT, Request, Response};
 use crate::parsing::bounded::{
@@ -61,6 +62,94 @@ pub struct TemplateValues {
     pub credentials: BTreeMap<String, Credential>,
     /// Query values keyed by placeholder name.
     pub query: BTreeMap<String, String>,
+}
+
+/// Placeholder names that receive normalized query terms.
+const TERM_KEYS: &[&str] = &[
+    "keywords",
+    "term",
+    "terms",
+    "search",
+    "search_term",
+    "keyword",
+    "job_title",
+    "q",
+];
+
+/// Placeholder names that receive the normalized location.
+const LOCATION_KEYS: &[&str] = &["where", "location", "l", "city"];
+
+/// Placeholder names owned by pagination, scope, and limits.
+const RESERVED_KEYS: &[&str] = &[
+    "page",
+    "pageno",
+    "pn",
+    "offset",
+    "limit",
+    "pagesize",
+    "per_page",
+    "results_per_page",
+    "count",
+    "country",
+    "locale_code",
+    "cursor",
+    "slug",
+];
+
+/// Non-semantic placeholder values shared by all sources.
+///
+/// Caller values win over these defaults; pagination overwrites them later.
+/// See documentation/006-architecture.md.
+const TECHNICAL_DEFAULTS: &[(&str, &str)] = &[
+    ("page", "1"),
+    ("pageno", "1"),
+    ("pn", "1"),
+    ("offset", "0"),
+    ("limit", "100"),
+    ("pagesize", "50"),
+    ("per_page", "50"),
+    ("results_per_page", "50"),
+    ("count", "50"),
+    ("cursor", ""),
+];
+
+/// Bind normalized query values into declared request slots.
+///
+/// Technical slots stay reserved. Caller values and manifest defaults keep
+/// precedence. Terms and location use the first matching declared slot.
+#[must_use]
+pub fn template_values(
+    template: &str,
+    mut values: TemplateValues,
+    query: &JobQuery,
+) -> TemplateValues {
+    if let Some(name) = first_slot(template, TERM_KEYS)
+        && !values.query.contains_key(name)
+        && let Some(term) = query.terms.first()
+    {
+        values.query.insert(name.to_owned(), term.clone());
+    }
+    if let Some(name) = first_slot(template, LOCATION_KEYS)
+        && !values.query.contains_key(name)
+        && let Some(location) = &query.location
+    {
+        values.query.insert(name.to_owned(), location.clone());
+    }
+    values
+}
+
+fn first_slot<'a>(template: &str, names: &'a [&'a str]) -> Option<&'a str> {
+    names
+        .iter()
+        .copied()
+        .find(|name| template.contains(&format!("{{query:{name}}}")))
+}
+
+/// Remove query placeholders owned by technical defaults.
+pub fn without_reserved_query(values: &mut TemplateValues) {
+    values
+        .query
+        .retain(|name, _| !RESERVED_KEYS.contains(&name.as_str()));
 }
 
 /// Error produced while building a request or parsing a response.
@@ -117,10 +206,9 @@ impl EffectiveRequest {
     }
 }
 
-/// Fill values from a selected seed, then from legacy manifest defaults.
+/// Fill values from a selected seed, then from technical defaults.
 ///
-/// Caller values win so an explicit runtime input keeps its precedence. Seed
-/// values fill gaps before legacy slugs, tenants, sites, and query defaults.
+/// Caller values win so an explicit runtime input keeps its precedence.
 #[must_use]
 pub fn effective_values(
     manifest: &Manifest,
@@ -152,11 +240,11 @@ pub fn effective_values(
             .entry(name.clone())
             .or_insert_with(|| value.clone());
     }
-    for (name, value) in &manifest.query_defaults {
+    for &(name, value) in TECHNICAL_DEFAULTS {
         merged
             .query
-            .entry(name.clone())
-            .or_insert_with(|| value.clone());
+            .entry(name.to_owned())
+            .or_insert_with(|| value.to_owned());
     }
     merged
 }
@@ -185,7 +273,7 @@ pub fn build_request(
     manifest: &Manifest,
     values: &TemplateValues,
 ) -> Result<Request, AdapterError> {
-    build_effective_request(manifest, None, values)
+    build_effective_request_with_query(manifest, None, values, &JobQuery::default())
 }
 
 /// Build a validated request from an effective seed selection.
@@ -202,8 +290,27 @@ pub fn build_effective_request(
     seed: Option<&Seed>,
     values: &TemplateValues,
 ) -> Result<Request, AdapterError> {
+    build_effective_request_with_query(manifest, seed, values, &JobQuery::default())
+}
+
+/// Build a validated request using normalized query intent.
+///
+/// Semantic slots receive terms and location from the query intent. Technical
+/// slots and explicit values keep precedence. Other policy checks match
+/// `build_effective_request`.
+///
+/// # Errors
+/// Returns `AdapterError` for a missing substitution, an unsafe value, or a
+/// request rejected by `Request::with_method`.
+pub fn build_effective_request_with_query(
+    manifest: &Manifest,
+    seed: Option<&Seed>,
+    values: &TemplateValues,
+    query: &JobQuery,
+) -> Result<Request, AdapterError> {
     let effective = EffectiveRequest::new(manifest, seed);
-    let merged = effective_values(manifest, seed, values);
+    let bound = template_values(&effective.template, values.clone(), query);
+    let merged = effective_values(manifest, seed, &bound);
     let url = render(&effective.template, &merged)?;
     let method = effective.options.method.as_deref().unwrap_or("GET");
     let mut request = Request::with_method(url, method).map_err(|reason| {
@@ -717,7 +824,86 @@ envelope = ["jobs"]
     }
 
     #[test]
+    fn declares_term_slots() {
+        assert_eq!(TERM_KEYS.first(), Some(&"keywords"));
+    }
+
+    #[test]
     fn resolves_relative_json_job_url_and_keeps_absolute_url() {
+        let body = r#"{"jobs":[{"title":"Engineer","company":"Acme","url":"/jobs/1"},{"title":"Manager","company":"Labs","url":"https://other.test/jobs/2"}]}"#;
+        let response = Response::new(
+            "https://example.test/api",
+            200,
+            BTreeMap::new(),
+            body.as_bytes().to_vec(),
+        )
+        .expect("bounded response");
+        let records = parse_response(&json_manifest(), &response).expect("records parsed");
+        assert_eq!(records[0].url, "https://example.test/jobs/1");
+        assert_eq!(records[1].url, "https://other.test/jobs/2");
+    }
+
+    #[test]
+    fn binds_query_term_to_declared_slot() {
+        let template = "https://example.test/search?keywords={query:keywords}";
+        let query = JobQuery {
+            terms: vec!["software engineer".to_owned()],
+            location: Some("Berlin".to_owned()),
+            ..JobQuery::default()
+        };
+        let values = template_values(template, TemplateValues::default(), &query);
+        assert_eq!(
+            values.query.get("keywords").map(String::as_str),
+            Some("software engineer")
+        );
+        assert!(!values.query.contains_key("location"));
+    }
+
+    #[test]
+    fn binds_location_to_declared_slot() {
+        let template = "https://example.test/search?where={query:where}&term={query:term}";
+        let query = JobQuery {
+            terms: vec!["ai engineer".to_owned()],
+            location: Some("Remote".to_owned()),
+            ..JobQuery::default()
+        };
+        let values = template_values(template, TemplateValues::default(), &query);
+        assert_eq!(
+            values.query.get("where").map(String::as_str),
+            Some("Remote")
+        );
+        assert_eq!(
+            values.query.get("term").map(String::as_str),
+            Some("ai engineer")
+        );
+    }
+
+    #[test]
+    fn reserved_slots_are_not_bound() {
+        let template = "https://example.test/search?q={query:q}&page={query:page}";
+        let query = JobQuery {
+            terms: vec!["developer".to_owned()],
+            ..JobQuery::default()
+        };
+        let mut values = template_values(template, TemplateValues::default(), &query);
+        values.query.insert("page".to_owned(), "1".to_owned());
+        assert_eq!(values.query.get("q").map(String::as_str), Some("developer"));
+        assert_eq!(values.query.get("page").map(String::as_str), Some("1"));
+    }
+
+    #[test]
+    fn source_without_term_slot_is_unchanged() {
+        let template = "https://example.test/jobs?page={query:page}";
+        let query = JobQuery {
+            terms: vec!["engineer".to_owned()],
+            ..JobQuery::default()
+        };
+        let values = template_values(template, TemplateValues::default(), &query);
+        assert!(values.query.is_empty());
+    }
+
+    #[test]
+    fn legacy_resolves_relative_json_job_url_after_binding() {
         let body = r#"{"jobs":[{"title":"Engineer","company":"Acme","url":"/jobs/1"},{"title":"Manager","company":"Labs","url":"https://other.test/jobs/2"}]}"#;
         let response = Response::new(
             "https://example.test/api",

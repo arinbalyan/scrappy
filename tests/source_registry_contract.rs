@@ -14,6 +14,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use scrappy::sources::manifest::ABSOLUTE_RESULT_CEILING;
 use scrappy::sources::manifest::{Family, Health, HealthReason, Manifest, Seed, parse};
 use scrappy::sources::registry::{self, Registry};
 
@@ -220,6 +221,33 @@ fn manifests_declare_no_credential_value_or_secret() {
     }
 }
 
+#[test]
+fn bundled_manifests_have_no_legacy_query_defaults() {
+    let (files, _) = bundled();
+    for path in files {
+        let text = fs::read_to_string(&path).expect("manifest is readable");
+        assert!(
+            !text.contains("[query_defaults]"),
+            "manifest {} has a legacy [query_defaults] table",
+            path.display()
+        );
+    }
+}
+
+#[test]
+fn bundled_result_ceilings_are_positive() {
+    let (_, registry) = bundled();
+    for manifest in registry.iter() {
+        if let Some(ceiling) = manifest.result_ceiling {
+            assert!(
+                ceiling > 0 && ceiling <= ABSOLUTE_RESULT_CEILING,
+                "manifest {} has an out-of-range result_ceiling: {ceiling}",
+                manifest.id
+            );
+        }
+    }
+}
+
 const META_BASE: &str = r#"
 version = 1
 id = "metadata-sample"
@@ -238,6 +266,30 @@ robots = "allow"
 attribution = "Example"
 fixtures = ["metadata-sample"]
 "#;
+
+#[test]
+fn zero_result_ceiling_is_rejected_with_source_and_field() {
+    let text = format!("{META_BASE}\nresult_ceiling = 0\n");
+    let error = parse(&text).expect_err("zero ceiling is invalid");
+    assert!(error.message.contains("metadata-sample"));
+    assert!(error.message.contains("result_ceiling"));
+    let text = format!("{META_BASE}\nresult_ceiling = 25\n");
+    let manifest = parse(&text).expect("positive ceiling parses");
+    assert_eq!(manifest.result_ceiling, Some(25));
+}
+
+#[test]
+fn run_flags_omit_search_and_result_counts() {
+    let text = fs::read_to_string(root().join("src/cli/mod.rs")).expect("cli source readable");
+    for flag in [
+        "--search",
+        "--results",
+        "--per-source-results",
+        "--location",
+    ] {
+        assert!(!text.contains(flag), "unexpected run flag {flag}");
+    }
+}
 
 fn parse_metadata(extra: &str) -> Result<Manifest, scrappy::sources::manifest::ManifestError> {
     parse(&format!("{META_BASE}\n{extra}"))

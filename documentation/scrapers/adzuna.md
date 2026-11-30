@@ -23,5 +23,8 @@ Slugs: none
 
 ## Break and fix log
 
+2026-11-30: Removed the manifest query defaults. The country slot is a literal
+`us` request path; page and results_per_page now use central technical defaults.
+Semantic terms come from the resolved search intent.
 - 2026-11-26: Ported the credentialed API request with named placeholders and a synthetic response. Values in the fixture are samples and carry no credential material.
 

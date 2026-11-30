@@ -31,6 +31,22 @@ Unknown keys are rejected. Environment names are `SCRAPPY_` plus the upper
 case key. `SCRAPPY_SEARCH` and `SCRAPPY_SOURCES` accept a JSON array or a
 plain string, and `SCRAPPY_RATES` accepts a JSON object.
 
+`search` is normalized once into a runtime query intent by
+src/config/query_intent.rs. A scalar string becomes one term. An array keeps
+its order, trims whitespace, removes blanks, and removes repeats. An empty
+array is explicit and produces no terms. The intent also carries `is_remote`
+and `job_type` from the resolved config. Search intent belongs in a config
+file or in the stdin run-config for `run --stdin-config`; `run` has no search
+flags. See
+openspec/changes/central-query-intent/specs/query-intent/spec.md.
+
+Declared source slots bind terms and location from that intent. Caller values
+and seed values win; all other slots are technical. When a caller supplies no
+value, the adapter in src/sources/adapter.rs fills pagination, scope, limit,
+and cursor placeholders from central technical defaults. Source manifests do
+not supply role or location terms, and a `[query_defaults]` table is rejected.
+See documentation/006-architecture.md.
+
 `email_discovery` is an opt-in boolean, default false. It enables inferred
 contact addresses discovered through a dedicated source manifest. Observed
 addresses from job descriptions are always emitted with observed provenance.

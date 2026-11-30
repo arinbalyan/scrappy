@@ -30,6 +30,9 @@ Slugs: none
 
 ## Break and fix log
 
+2026-11-30: Removed manifest query defaults and rewrote the role-bearing path
+slug as a literal `remote-engineer-jobs` request segment. The pageno slot uses
+the central technical default; keywords come from the resolved search intent.
 - 2026-11-29: Live re-probe returned HTTP 200 with 25 jobs in __NEXT_DATA__, but
   every job was skipped. Current jobs carry a relative `url` and no
   `resolvedUrl`, so the JSON adapter emits no records. Updated the manifest and

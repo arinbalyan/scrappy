@@ -36,6 +36,43 @@ the effective template to pagination detection instead of the raw manifest
 request. tests/source_adapters.rs and the frozen sets under tests/fixtures/
 cover this path offline.
 
+Query intent is built once from the resolved config in
+src/config/query_intent.rs and passed through `RunInput`. The adapter binds
+terms to declared term slots such as `keywords`, `term`, `search`, and `q`,
+and binds location to `where`, `location`, `l`, and `city`. Pagination, scope,
+limit, locale, country, and cursor slots stay reserved for technical values.
+Callers and seeds keep precedence. Non-semantic placeholders without a caller
+value receive a central technical default from src/sources/adapter.rs: page,
+pageno, and pn start at 1, offset at 0, limit at 100, pagesize, per_page,
+results_per_page, and count at 50, and cursor is empty. Pagination overwrites
+the page, offset, and cursor slots on later requests. Source manifests carry no
+semantic defaults, so an empty query produces no role or location term and a
+legacy `[query_defaults]` table fails validation with the source id and keys.
+A source with no declared term slot is left unchanged; fixed feeds are filtered
+later by local classification.
+See documentation/004-configuration.md and
+openspec/changes/central-query-intent/specs/query-intent/spec.md.
+
+Local classification runs in src/engine/classification.rs before deduplication
+and emission. It uses the versioned tech taxonomy in `TECH_FAMILIES` for
+diagnostics and ranking. Acceptance uses the user's query terms first, then
+role tokens such as `software engineer` and `ai engineer` as a recall fallback.
+Obvious non-technical titles are rejected. An empty query disables the
+accept/reject gate, so golden replays keep their original output. Rejected
+records increment `skipped_classification` on the source report.
+
+Workplace mode and candidate eligibility are separate axes. The source
+workplace enum from `workplaceType`, `jobLocationType`, and `telecommute`
+outweighs the source-level remote flag. Description and location text then
+contribute hybrid, onsite, or remote evidence, while `international`, `global`,
+`worldwide`, `anywhere`, and country phrases populate eligibility without
+proving remote work. Conflicting evidence becomes `mixed`. The emitted remote
+flag is `true` only for `remote`, `false` only for `onsite`, and `null` for
+hybrid, mixed, and unknown states. Each source emits one sanitized
+`job.classified` event on stderr with family, workplace, and eligibility
+counters, and no raw description text. tests/local_classification.rs covers
+the offline path.
+
 Two parser options cover common feed shapes. default_company_path reads a
 company name from the envelope when job objects omit it, as in public Workable
 widget JSON. creator reads dc:creator from each RSS item as a company fallback;
@@ -130,6 +167,8 @@ from an allowlist of counters, declared registry metadata, and aggregate
 company or email domains. Untrusted stop reasons are mapped to a closed token
 set, and unregistered source ids are reported as unresolved. Per-source
 emitted counts are summed separately from the merged run total.
+Email mentions, jobs with emails, and distinct email domains are count-only
+fields. Addresses and job text never enter the report.
 
 The command writes one JSON report to stdout and sanitized progress and
 diagnostics to stderr. An optional `--report` path receives the same JSON

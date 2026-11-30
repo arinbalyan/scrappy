@@ -8,17 +8,20 @@
 // Rust guideline compliant 2026-10-09
 
 use std::collections::{BTreeMap, HashSet};
-use std::io;
+use std::io::{self, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::config::Config;
+use crate::config::query_intent::JobQuery;
 use crate::engine::attention::{AttentionEvent, attention_event};
 use crate::engine::breaker::CircuitBreaker;
 use crate::engine::challenge::detect;
+use crate::engine::classification;
 use crate::engine::contract::{
-    EXIT_CANCELLED, EXIT_CHALLENGE, EXIT_OK, EXIT_PARTIAL, ProgressEvent, SourceReport, write_event,
+    ClassificationEvent, EXIT_CANCELLED, EXIT_CHALLENGE, EXIT_OK, EXIT_PARTIAL, ProgressEvent,
+    SourceReport, write_event,
 };
 use crate::engine::governor::{Governor, SourceBudget};
 use crate::engine::limits::ResultPolicy;
@@ -32,11 +35,12 @@ use crate::fetching::{Fetcher, Request};
 use crate::output::record::{
     Email, EmailSource, Job, JobInput, Provenance, SCHEMA_VERSION, from_record,
 };
+use crate::output::stream::SharedSink;
 use crate::sources::adapter::{
-    EffectiveRequest, TemplateValues, build_effective_request, build_request_url, effective_values,
-    parse_response, render,
+    EffectiveRequest, TemplateValues, build_effective_request_with_query, build_request_url,
+    effective_values, parse_response, render, template_values,
 };
-use crate::sources::manifest::{Manifest, Seed};
+use crate::sources::manifest::{ABSOLUTE_RESULT_CEILING, Manifest, Seed};
 use crate::sources::registry::Registry;
 
 /// Outcome of one source run before jobs are merged.
@@ -96,6 +100,8 @@ pub struct RunInput {
     pub values: BTreeMap<String, TemplateValues>,
     /// Active configuration used to bind attention resume state.
     pub config: Config,
+    /// Normalized user search intent for requests and local classification.
+    pub query: JobQuery,
     /// Cap and fail-open policy for the run.
     pub policy: ResultPolicy,
     /// Breaker shared by every source in the run.
@@ -104,6 +110,8 @@ pub struct RunInput {
     pub cancel: CancelToken,
     /// Stream that receives structured progress events.
     pub progress: Option<io::Stderr>,
+    /// Optional destination for final job lines emitted during the run.
+    pub sink: Option<SharedSink>,
 }
 
 /// Maximum length retained when scanning a description for an address.
@@ -239,14 +247,21 @@ fn civil_date(days: u64) -> (u64, u64, u64) {
 /// Execute selected sources and return normalized jobs.
 ///
 /// # Errors
-/// Returns a diagnostic when a selected source is unknown or the registry is empty.
+/// Returns a diagnostic when a selector, cap, or selected source is invalid.
+#[expect(
+    clippy::too_many_lines,
+    reason = "run loop coordinates selection, caps, source outcomes, and streaming emission"
+)]
 pub async fn run(
     registry: &Registry,
     input: &RunInput,
     fetcher: &impl Fetcher,
 ) -> Result<(Vec<Job>, RunSummary), String> {
     let selected = select(registry, &input.sources)?;
+    validate_caps(&selected, input)?;
+    let mut global_remaining = input.config.max_results;
     let mut jobs = Vec::new();
+    let mut emitted_urls = HashSet::new();
     let mut summary = RunSummary {
         emitted: 0,
         skipped: 0,
@@ -260,10 +275,23 @@ pub async fn run(
     let mut governor = Governor::new();
     let breaker = &input.breaker;
     let cancel_receiver = input.cancel.receiver();
+    let mut cap_reached = false;
     for manifest in selected {
         if *cancel_receiver.borrow() {
             summary.cancelled = true;
             break;
+        }
+        if global_remaining == Some(0) {
+            cap_reached = true;
+            push_event(&mut summary, input, Some(&manifest.id), "cap_reached");
+            summary.reports.push(SourceReport {
+                source_id: manifest.id.clone(),
+                family: format!("{:?}", manifest.family),
+                outcome: "skipped".to_owned(),
+                stop_reason: "cap_reached".to_owned(),
+                ..SourceReport::default()
+            });
+            continue;
         }
         if let Some(megabytes) = input.config.memory_mb
             && !MemoryCeiling::from_mb(megabytes).allows_start()
@@ -299,15 +327,38 @@ pub async fn run(
             continue;
         }
         let budget = overrides(manifest, &input.config, &mut governor)?;
-        match run_source(manifest, input, fetcher, breaker, &budget, &governor).await {
+        let cap = effective_cap(manifest, input);
+        let policy = ResultPolicy {
+            global_cap: global_remaining,
+            source_caps: BTreeMap::from([(manifest.id.clone(), cap)]),
+            fail_open: input.policy.fail_open,
+        };
+        match run_source(
+            manifest, input, fetcher, breaker, &budget, &governor, &policy,
+        )
+        .await
+        {
             Ok(SourceOutcome::Jobs(source_jobs, skipped, report)) => {
+                let mut report = report;
+                mark_cap(&mut report, cap);
+                cap_reached |= report.stop_reason == "cap_reached";
+                global_remaining =
+                    global_remaining.map(|remaining| remaining.saturating_sub(source_jobs.len()));
                 summary.reports.push(report);
-                summary.skipped += skipped;
-                summary.emitted += source_jobs.len();
-                jobs.extend(source_jobs);
+                collect_source_jobs(
+                    source_jobs,
+                    skipped,
+                    input,
+                    &mut emitted_urls,
+                    &mut jobs,
+                    &mut summary,
+                )?;
                 push_event(&mut summary, input, Some(&manifest.id), "success");
             }
             Ok(SourceOutcome::Challenge(event, report)) => {
+                let mut report = report;
+                mark_cap(&mut report, cap);
+                cap_reached |= report.stop_reason == "cap_reached";
                 summary.reports.push(report);
                 breaker.record_failure(&manifest.id, event.kind);
                 summary.attention.push(event);
@@ -336,10 +387,54 @@ pub async fn run(
             }
         }
     }
-    let jobs = merge_jobs(jobs);
+    let jobs = if input.sink.is_some() {
+        jobs
+    } else {
+        merge_jobs(jobs)
+    };
     summary.emitted = jobs.len();
-    push_event(&mut summary, input, None, "completed");
+    let terminal = if cap_reached {
+        "cap_reached"
+    } else {
+        "completed"
+    };
+    push_event(&mut summary, input, None, terminal);
     Ok((jobs, summary))
+}
+
+fn collect_source_jobs(
+    source_jobs: Vec<Job>,
+    skipped: usize,
+    input: &RunInput,
+    emitted_urls: &mut HashSet<String>,
+    collected: &mut Vec<Job>,
+    summary: &mut RunSummary,
+) -> Result<(), String> {
+    if let Some(sink) = &input.sink {
+        let mut sink = sink
+            .lock()
+            .map_err(|error| format!("job sink lock failed: {error}"))?;
+        let mut accepted = 0;
+        let mut duplicate = 0;
+        for job in source_jobs {
+            if emitted_urls.insert(job.canonical_url.clone()) {
+                sink.emit(&job)
+                    .map_err(|error| format!("job sink write failed: {error}"))?;
+                accepted += 1;
+                collected.push(job);
+            } else {
+                duplicate += 1;
+            }
+        }
+        sink.skip(skipped + duplicate);
+        summary.emitted += accepted;
+        summary.skipped += skipped + duplicate;
+    } else {
+        summary.emitted += source_jobs.len();
+        summary.skipped += skipped;
+        collected.extend(source_jobs);
+    }
+    Ok(())
 }
 
 fn overrides(
@@ -374,7 +469,7 @@ fn overrides(
 
 fn push_event(summary: &mut RunSummary, input: &RunInput, source_id: Option<&str>, status: &str) {
     let event = ProgressEvent {
-        event: if status == "completed" {
+        event: if status == "completed" || status == "cap_reached" {
             "run.completed".to_owned()
         } else {
             "source.progress".to_owned()
@@ -395,13 +490,60 @@ fn select<'a>(registry: &'a Registry, ids: &[String]) -> Result<Vec<&'a Manifest
     if ids.is_empty() {
         return Ok(registry.iter().collect());
     }
-    ids.iter()
+    let expanded =
+        crate::sources::sets::expand(registry, ids).map_err(|error| error.to_string())?;
+    expanded
+        .ids
+        .iter()
         .map(|id| {
             registry
                 .get(id)
                 .ok_or_else(|| format!("unknown source: {id}"))
         })
         .collect()
+}
+
+/// Resolve the effective cap for one manifest.
+#[must_use]
+pub fn effective_cap(manifest: &Manifest, input: &RunInput) -> usize {
+    manifest
+        .result_ceiling
+        .unwrap_or(ABSOLUTE_RESULT_CEILING)
+        .min(ABSOLUTE_RESULT_CEILING)
+        .min(input.config.max_results.unwrap_or(ABSOLUTE_RESULT_CEILING))
+}
+
+/// Validate all caps before any source is fetched.
+fn validate_caps(selected: &[&Manifest], input: &RunInput) -> Result<(), String> {
+    if input.config.max_results == Some(0) {
+        return Err("max_results must be greater than zero".to_owned());
+    }
+    for manifest in selected {
+        if manifest.result_ceiling == Some(0) {
+            return Err(format!(
+                "manifest {} has an invalid result_ceiling; it must be positive",
+                manifest.id
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Mark cap state on a source report without adding fields to the contract.
+fn mark_cap(report: &mut SourceReport, cap: usize) {
+    if report.stop_reason == "cap_reached" && report.emitted == cap {
+        "capped".clone_into(&mut report.outcome);
+    }
+}
+
+fn push_classification(input: &RunInput, event: &ClassificationEvent) {
+    if let Some(stderr) = &input.progress {
+        let line = serde_json::to_string(event).expect("classification event is serializable");
+        let mut stderr = stderr.lock();
+        let _ = stderr.write_all(line.as_bytes());
+        let _ = stderr.write_all(b"\n");
+        let _ = stderr.flush();
+    }
 }
 
 #[expect(
@@ -415,14 +557,28 @@ async fn run_source(
     breaker: &CircuitBreaker,
     retry_policy: &RetryPolicy,
     governor: &Governor,
+    cap_policy: &ResultPolicy,
 ) -> Result<SourceOutcome, (RetryOutcome, String)> {
     let started = Instant::now();
+    let cap = cap_policy
+        .cap_for(&manifest.id)
+        .unwrap_or(ABSOLUTE_RESULT_CEILING);
     let mut report = SourceReport {
         source_id: manifest.id.clone(),
         family: format!("{:?}", manifest.family),
         outcome: "working".to_owned(),
+        stop_reason: if cap == 0 {
+            "cap_reached".to_owned()
+        } else {
+            String::new()
+        },
         ..SourceReport::default()
     };
+    if cap == 0 {
+        "capped".clone_into(&mut report.outcome);
+        report.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        return Ok(SourceOutcome::Jobs(Vec::new(), 0, report));
+    }
     let mut values = effective_values(
         manifest,
         selected_seed(manifest),
@@ -461,6 +617,7 @@ async fn run_source(
             retry_policy,
             governor,
             report,
+            cap_policy,
         )
         .await;
     }
@@ -474,6 +631,7 @@ async fn run_source(
             governor,
             report,
             &path,
+            cap_policy,
         )
         .await;
     }
@@ -487,6 +645,7 @@ async fn run_source(
             report,
             batch,
             max_ids,
+            cap_policy,
         )
         .await;
     }
@@ -499,7 +658,7 @@ async fn run_source(
             "budget_exhausted".clone_into(&mut report.stop_reason);
             break;
         }
-        if !input.policy.allows(&manifest.id, records.len()) {
+        if !cap_policy.allows(&manifest.id, records.len()) {
             "cap_reached".clone_into(&mut report.stop_reason);
             break;
         }
@@ -514,14 +673,18 @@ async fn run_source(
             }
             Err(_) => break,
         };
-        let request = build_effective_request(manifest, selected_seed(manifest), &values).map_err(
-            |error| {
-                (
-                    RetryOutcome::Failed,
-                    format!("{}: {}", manifest.id, error.message),
-                )
-            },
-        )?;
+        let request = build_effective_request_with_query(
+            manifest,
+            selected_seed(manifest),
+            &values,
+            &input.query,
+        )
+        .map_err(|error| {
+            (
+                RetryOutcome::Failed,
+                format!("{}: {}", manifest.id, error.message),
+            )
+        })?;
         let dedup_key = (request.url.clone(), request.body.clone());
         if !seen_requests.insert(dedup_key) {
             "repeated_page".clone_into(&mut report.stop_reason);
@@ -577,6 +740,10 @@ async fn run_source(
                 break;
             }
         };
+        if !cap_policy.allows(&manifest.id, records.len()) {
+            "cap_reached".clone_into(&mut report.stop_reason);
+            break;
+        }
         report.http_status = Some(response.status);
         let body = response.text().unwrap_or_default();
         report.bytes += body.len();
@@ -629,9 +796,11 @@ async fn run_source(
         }
         records.extend(page_records);
     }
-    let (jobs, skipped, invalid, duplicate) = convert_records(records, manifest, input);
+    let (jobs, skipped, invalid, duplicate, classified_out) =
+        convert_records(records, manifest, input, cap_policy);
     report.skipped_invalid = invalid;
     report.skipped_duplicate = duplicate;
+    report.skipped_classification = classified_out;
     report.emitted = jobs.len();
     report.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     if report.stop_reason.is_empty() {
@@ -644,17 +813,38 @@ fn convert_records(
     records: Vec<crate::parsing::Record>,
     manifest: &Manifest,
     input: &RunInput,
-) -> (Vec<Job>, usize, usize, usize) {
+    cap_policy: &ResultPolicy,
+) -> (Vec<Job>, usize, usize, usize, usize) {
     let mut jobs = Vec::with_capacity(records.len());
     let mut seen = HashSet::new();
     let mut skipped = 0;
     let mut invalid = 0;
     let mut duplicate = 0;
+    let mut classified_out = 0;
+    let mut family_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut workplace_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut eligibility_counts: BTreeMap<String, usize> = BTreeMap::new();
     let discovery = input.config.email_discovery.unwrap_or(false);
     for record in records {
-        if !input.policy.allows(&manifest.id, jobs.len()) {
+        if !cap_policy.allows(&manifest.id, jobs.len()) {
             break;
         }
+        let decision = classification::classify(&record, &input.query);
+        if !decision.accepted {
+            skipped += 1;
+            classified_out += 1;
+            continue;
+        }
+        *family_counts
+            .entry(decision.family.unwrap_or("none").to_owned())
+            .or_insert(0) += 1;
+        *workplace_counts
+            .entry(decision.workplace.as_str().to_owned())
+            .or_insert(0) += 1;
+        *eligibility_counts
+            .entry(decision.eligibility.as_str().to_owned())
+            .or_insert(0) += 1;
+        let remote = decision.workplace.remote_flag().or(record.is_remote);
         let emails = observed_emails(record.description.as_deref())
             .into_iter()
             .filter(|email| discovery || email.provenance == Provenance::Observed)
@@ -663,7 +853,7 @@ fn convert_records(
             source_id: manifest.id.clone(),
             source_job_id: record.source_job_id.clone(),
             fetched_at: input.fetched_at.clone(),
-            is_remote: record.is_remote,
+            is_remote: remote,
             date_posted: record.date_posted.clone(),
             compensation: record.compensation.clone(),
             salary_min: record.salary_min.map(|value| value.to_string()),
@@ -690,12 +880,26 @@ fn convert_records(
             invalid += 1;
         }
     }
-    (jobs, skipped, invalid, duplicate)
+    let event = ClassificationEvent {
+        event: "job.classified",
+        source_id: manifest.id.clone(),
+        rejected: classified_out,
+        family_counts,
+        workplace_counts,
+        eligibility_counts,
+    };
+    push_classification(input, &event);
+    (jobs, skipped, invalid, duplicate, classified_out)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "request path carries manifest, template, query, and shared controls"
+)]
 async fn fetch_checked(
     manifest: &Manifest,
     values: &TemplateValues,
+    query: &JobQuery,
     fetcher: &impl Fetcher,
     governor: &Governor,
     retry_policy: &RetryPolicy,
@@ -708,12 +912,13 @@ async fn fetch_checked(
         .map_err(|error| (RetryOutcome::Failed, format!("{}: {error}", manifest.id)))?;
     report.requests += 1;
     let request =
-        build_effective_request(manifest, selected_seed(manifest), values).map_err(|error| {
-            (
-                RetryOutcome::Failed,
-                format!("{}: {}", manifest.id, error.message),
-            )
-        })?;
+        build_effective_request_with_query(manifest, selected_seed(manifest), values, query)
+            .map_err(|error| {
+                (
+                    RetryOutcome::Failed,
+                    format!("{}: {}", manifest.id, error.message),
+                )
+            })?;
     let mut policy = *retry_policy;
     if !method_allows_retry(&request.method, manifest.retry_post) {
         policy.max_retries = 0;
@@ -841,9 +1046,10 @@ async fn run_url_cursor(
     governor: &Governor,
     mut report: SourceReport,
     path: &str,
+    cap_policy: &ResultPolicy,
 ) -> Result<SourceOutcome, (RetryOutcome, String)> {
     let started = Instant::now();
-    let values = effective_values(
+    let mut values = effective_values(
         manifest,
         selected_seed(manifest),
         input
@@ -851,6 +1057,7 @@ async fn run_url_cursor(
             .get(&manifest.id)
             .unwrap_or(&TemplateValues::default()),
     );
+    values = template_values(&effective_template(manifest), values, &input.query);
     let mut records = Vec::new();
     let mut seen = HashSet::new();
     let budget = manifest.request_budget.unwrap_or(25).max(1);
@@ -915,7 +1122,7 @@ async fn run_url_cursor(
             .and_then(|value| value.as_str().map(str::to_owned))
             .filter(|value| !value.trim().is_empty());
         match next {
-            Some(candidate) if same_origin(&effective_template(manifest), &candidate) => {
+            Some(candidate) if same_origin(&url, &candidate) => {
                 if seen.insert(candidate.clone()) {
                     url = candidate;
                 } else {
@@ -933,9 +1140,11 @@ async fn run_url_cursor(
             }
         }
     }
-    let (jobs, skipped, invalid, duplicate) = convert_records(records, manifest, input);
+    let (jobs, skipped, invalid, duplicate, classified_out) =
+        convert_records(records, manifest, input, cap_policy);
     report.skipped_invalid = invalid;
     report.skipped_duplicate = duplicate;
+    report.skipped_classification = classified_out;
     report.emitted = jobs.len();
     report.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     if report.stop_reason.is_empty() {
@@ -944,6 +1153,10 @@ async fn run_url_cursor(
     Ok(SourceOutcome::Jobs(jobs, skipped, report))
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "cursor pagination needs manifest, input, fetcher, policy, report, and cap context"
+)]
 async fn run_cursor(
     manifest: &Manifest,
     input: &RunInput,
@@ -952,9 +1165,10 @@ async fn run_cursor(
     retry_policy: &RetryPolicy,
     governor: &Governor,
     mut report: SourceReport,
+    cap_policy: &ResultPolicy,
 ) -> Result<SourceOutcome, (RetryOutcome, String)> {
     let started = Instant::now();
-    let mut values = effective_values(
+    let values = effective_values(
         manifest,
         selected_seed(manifest),
         input
@@ -962,6 +1176,7 @@ async fn run_cursor(
             .get(&manifest.id)
             .unwrap_or(&TemplateValues::default()),
     );
+    let mut values = template_values(&effective_template(manifest), values, &input.query);
     let mut records = Vec::new();
     let mut cursor: Option<String> = None;
     let mut seen = HashSet::new();
@@ -974,6 +1189,7 @@ async fn run_cursor(
         let response = match fetch_checked(
             manifest,
             &values,
+            &input.query,
             fetcher,
             governor,
             retry_policy,
@@ -1035,9 +1251,11 @@ async fn run_cursor(
             }
         }
     }
-    let (jobs, skipped, invalid, duplicate) = convert_records(records, manifest, input);
+    let (jobs, skipped, invalid, duplicate, classified_out) =
+        convert_records(records, manifest, input, cap_policy);
     report.skipped_invalid = invalid;
     report.skipped_duplicate = duplicate;
+    report.skipped_classification = classified_out;
     report.emitted = jobs.len();
     report.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     if report.stop_reason.is_empty() {
@@ -1059,6 +1277,7 @@ async fn run_fanout(
     mut report: SourceReport,
     batch: u32,
     max_ids: u32,
+    cap_policy: &ResultPolicy,
 ) -> Result<SourceOutcome, (RetryOutcome, String)> {
     let started = Instant::now();
     let values = effective_values(
@@ -1069,10 +1288,12 @@ async fn run_fanout(
             .get(&manifest.id)
             .unwrap_or(&TemplateValues::default()),
     );
+    let values = template_values(&effective_template(manifest), values, &input.query);
     let mut cancelled = input.cancel.receiver();
     let response = fetch_checked(
         manifest,
         &values,
+        &input.query,
         fetcher,
         governor,
         retry_policy,
@@ -1141,9 +1362,11 @@ async fn run_fanout(
             records.extend(page);
         }
     }
-    let (jobs, skipped, invalid, duplicate) = convert_records(records, manifest, input);
+    let (jobs, skipped, invalid, duplicate, classified_out) =
+        convert_records(records, manifest, input, cap_policy);
     report.skipped_invalid = invalid;
     report.skipped_duplicate = duplicate;
+    report.skipped_classification = classified_out;
     report.emitted = jobs.len();
     "completed".clone_into(&mut report.stop_reason);
     report.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -1553,8 +1776,6 @@ requests_per_minute = 30
 max_concurrency = 1
 robots = "allow"
 attribution = "Example"
-[query_defaults]
-cursor = ""
 [parser_options]
 envelope = ["jobs"]
 "#,
@@ -1565,6 +1786,13 @@ envelope = ["jobs"]
         let input = RunInput {
             sources: vec!["cursor".to_owned()],
             fetched_at: "2026-11-27T00:00:00Z".to_owned(),
+            values: BTreeMap::from([(
+                "cursor".to_owned(),
+                TemplateValues {
+                    query: BTreeMap::from([("cursor".to_owned(), String::new())]),
+                    ..TemplateValues::default()
+                },
+            )]),
             ..RunInput::default()
         };
         let (jobs, summary) = run(&registry, &input, &CursorFetcher)
@@ -1680,9 +1908,6 @@ attribution = "Example"
 id = "paged"
 slug = "acme"
 request = "https://example.test/jobs?page={query:page}"
-
-[query_defaults]
-page = "1"
 "#,
         )
         .expect("manifest parsed");
