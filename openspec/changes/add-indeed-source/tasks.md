@@ -21,5 +21,5 @@
 ## 4. Validation and merge
 
 - [x] 4.1 Run a live scrape with the local credential and report jobs, addresses, and failures without exposing values.
-- [ ] 4.2 Commit and push the working branch.
-- [ ] 4.3 Merge into oculus, rerun gates, and push.
+- [x] 4.2 Commit and push the working branch.
+- [x] 4.3 Merge into oculus, rerun gates, and push.
