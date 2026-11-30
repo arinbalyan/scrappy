@@ -1,0 +1,8 @@
+{
+  "fetched_at": "2026-11-30T00:00:00Z",
+  "substitutions": {
+    "SCRAPPY_INDEED_API_KEY": "example-api-key",
+    "json:what": "software engineer"
+  },
+  "note": "Synthetic credential and query term; no real request data."
+}

@@ -30,6 +30,9 @@ use crate::parsing::rss::{PatternRssParser, RssParser};
 use crate::parsing::{ParseError, ParseLimits, Parser};
 use crate::sources::manifest::{MAX_SEED_VALUE_LENGTH, Manifest, RequestOptions, Seed};
 
+/// Prefix that marks a body placeholder requiring a JSON string value.
+const JSON_STRING_PREFIX: &str = "json:";
+
 /// Runtime value used while expanding a manifest request template.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Substitution {
@@ -66,6 +69,7 @@ pub struct TemplateValues {
 
 /// Placeholder names that receive normalized query terms.
 const TERM_KEYS: &[&str] = &[
+    "what",
     "keywords",
     "term",
     "terms",
@@ -123,13 +127,20 @@ pub fn template_values(
     mut values: TemplateValues,
     query: &JobQuery,
 ) -> TemplateValues {
-    if let Some(name) = first_slot(template, TERM_KEYS)
+    let mut binding_template = String::new();
+    for name in json_names(template) {
+        binding_template.push_str("{query:");
+        binding_template.push_str(name);
+        binding_template.push_str("} ");
+    }
+    binding_template.push_str(template);
+    if let Some(name) = first_slot(&binding_template, TERM_KEYS)
         && !values.query.contains_key(name)
         && let Some(term) = query.terms.first()
     {
         values.query.insert(name.to_owned(), term.clone());
     }
-    if let Some(name) = first_slot(template, LOCATION_KEYS)
+    if let Some(name) = first_slot(&binding_template, LOCATION_KEYS)
         && !values.query.contains_key(name)
         && let Some(location) = &query.location
     {
@@ -143,6 +154,20 @@ fn first_slot<'a>(template: &str, names: &'a [&'a str]) -> Option<&'a str> {
         .iter()
         .copied()
         .find(|name| template.contains(&format!("{{query:{name}}}")))
+}
+
+fn json_names(template: &str) -> Vec<&str> {
+    let mut names = Vec::new();
+    let mut offset = 0;
+    while let Some(found) = template[offset..].find("{json:") {
+        let start = offset + found + "{json:".len();
+        let Some(end) = template[start..].find('}') else {
+            break;
+        };
+        names.push(&template[start..start + end]);
+        offset = start + end + 1;
+    }
+    names
 }
 
 /// Remove query placeholders owned by technical defaults.
@@ -309,8 +334,14 @@ pub fn build_effective_request_with_query(
     query: &JobQuery,
 ) -> Result<Request, AdapterError> {
     let effective = EffectiveRequest::new(manifest, seed);
-    let bound = template_values(&effective.template, values.clone(), query);
+    let mut binding_source = effective.template.clone();
+    if let Some(body) = &effective.options.body {
+        binding_source.push('\n');
+        binding_source.push_str(body);
+    }
+    let bound = template_values(&binding_source, values.clone(), query);
     let merged = effective_values(manifest, seed, &bound);
+    reject_json_placeholder("request URL", &effective.template)?;
     let url = render(&effective.template, &merged)?;
     let method = effective.options.method.as_deref().unwrap_or("GET");
     let mut request = Request::with_method(url, method).map_err(|reason| {
@@ -321,7 +352,7 @@ pub fn build_effective_request_with_query(
     })?;
     apply_effective_headers(manifest, &effective, &merged, &mut request)?;
     if let Some(body) = &effective.options.body {
-        let rendered = render(body, &merged)?;
+        let rendered = render_body(body, &merged)?;
         request = request
             .with_body(rendered.into_bytes())
             .map_err(|reason| error(format!("cannot add request body: {reason}")))?;
@@ -378,6 +409,7 @@ fn apply_effective_headers(
             .insert("accept".to_owned(), accept.to_owned());
     }
     for (name, template) in &effective.options.headers {
+        reject_json_placeholder(name, template)?;
         let value = render(template, values)?;
         *request = request
             .clone()
@@ -632,6 +664,22 @@ fn default_company(value: &serde_json::Value, path: &[String]) -> Option<String>
         .map(str::to_owned)
 }
 
+/// Expand placeholders in a body template.
+///
+/// JSON string placeholders resolve from query values and receive JSON
+/// escaping. All other placeholders keep the URL and header safety checks so
+/// a body cannot weaken transport validation.
+///
+/// # Errors
+/// Returns `AdapterError` for a malformed or unresolved placeholder or an
+/// unsafe substitution value.
+///
+/// # Panics
+/// Panics only if the template contains invalid UTF-8 at a brace boundary.
+pub fn render_body(template: &str, values: &TemplateValues) -> Result<String, AdapterError> {
+    render_with(template, values, true)
+}
+
 /// Expand placeholders in a request template.
 ///
 /// # Errors
@@ -641,6 +689,14 @@ fn default_company(value: &serde_json::Value, path: &[String]) -> Option<String>
 /// # Panics
 /// Panics only if the template contains invalid UTF-8 at a brace boundary.
 pub fn render(template: &str, values: &TemplateValues) -> Result<String, AdapterError> {
+    render_with(template, values, false)
+}
+
+fn render_with(
+    template: &str,
+    values: &TemplateValues,
+    allow_json_string: bool,
+) -> Result<String, AdapterError> {
     let mut output = String::with_capacity(template.len());
     let bytes = template.as_bytes();
     let mut index = 0;
@@ -675,6 +731,25 @@ pub fn render(template: &str, values: &TemplateValues) -> Result<String, Adapter
             + index
             + 1;
         let name = &template[index + 1..end];
+        if let Some(key) = name.strip_prefix(JSON_STRING_PREFIX) {
+            if !allow_json_string {
+                return Err(error(format!(
+                    "JSON string placeholder is not allowed here: {key}"
+                )));
+            }
+            let value = values
+                .query
+                .get(key)
+                .ok_or_else(|| error(format!("missing query substitution for {key}")))?;
+            let encoded = serde_json::to_string(value).map_err(|reason| {
+                error(format!(
+                    "cannot encode query substitution for {key}: {reason}"
+                ))
+            })?;
+            output.push_str(&encoded);
+            index = end + 1;
+            continue;
+        }
         let value = if name == "slug" {
             values
                 .slug
@@ -746,6 +821,16 @@ fn check_value(name: &str, value: &str) -> Result<(), AdapterError> {
         )));
     }
     Ok(())
+}
+
+fn reject_json_placeholder(name: &str, template: &str) -> Result<(), AdapterError> {
+    if json_names(template).is_empty() {
+        Ok(())
+    } else {
+        Err(error(format!(
+            "JSON string placeholder is not allowed in {name}"
+        )))
+    }
 }
 
 #[cfg(test)]
@@ -825,7 +910,49 @@ envelope = ["jobs"]
 
     #[test]
     fn declares_term_slots() {
-        assert_eq!(TERM_KEYS.first(), Some(&"keywords"));
+        assert_eq!(TERM_KEYS.iter().position(|name| *name == "what"), Some(0));
+    }
+
+    #[test]
+    fn manifest_body_receives_first_query_term() {
+        let manifest = crate::sources::manifest::parse(
+            r#"
+version = 1
+id = "sample"
+name = "Sample"
+family = "feeds_api"
+health = "working"
+request = "https://example.test/graphql"
+parser = "json"
+fetcher = "plain"
+pagination = "none"
+profile = "none"
+requires_js = false
+requests_per_minute = 30
+max_concurrency = 2
+robots = "allow"
+attribution = "Example"
+
+[request_options]
+method = "POST"
+body = "{{\"query\":\"query{{jobSearch(what: $what, limit: 50){{results{{job{{key title}}}}}}}}\",\"variables\":{{\"what\":{json:what}}}}}"
+"#,
+        )
+        .expect("manifest parsed");
+        let query = JobQuery {
+            terms: vec!["software engineer".to_owned()],
+            ..JobQuery::default()
+        };
+        let request =
+            build_effective_request_with_query(&manifest, None, &TemplateValues::default(), &query)
+                .expect("request built");
+        let body = String::from_utf8(request.body).expect("body is UTF-8");
+        let document: serde_json::Value =
+            serde_json::from_str(&body).unwrap_or_else(|error| panic!("body is not JSON: {error}"));
+        assert_eq!(
+            document["variables"]["what"],
+            serde_json::Value::String("software engineer".to_owned())
+        );
     }
 
     #[test]
@@ -1078,5 +1205,54 @@ body = "bad}body"
         .expect("manifest parsed");
         let error = build_request(&manifest, &TemplateValues::default()).unwrap_err();
         assert!(error.message.contains("unmatched closing brace"));
+    }
+
+    #[test]
+    fn body_json_placeholder_escapes_search_phrases() {
+        let mut values = TemplateValues::default();
+        values
+            .query
+            .insert("what".to_owned(), "senior \"AI\" engineer\nrust".to_owned());
+        let rendered = render_body(r#"{{"what":{json:what}}}"#, &values).expect("body rendered");
+        let doc: serde_json::Value = serde_json::from_str(&rendered).expect("body is JSON");
+        assert_eq!(doc["what"], "senior \"AI\" engineer\nrust");
+    }
+
+    #[test]
+    fn json_placeholder_is_rejected_outside_bodies() {
+        let values = TemplateValues {
+            query: BTreeMap::from([("what".to_owned(), "software engineer".to_owned())]),
+            ..TemplateValues::default()
+        };
+        let error = render("https://example.test/{json:what}", &values).unwrap_err();
+        assert!(error.message.contains("not allowed"));
+        assert!(!error.message.contains("software engineer"));
+        let error = reject_json_placeholder("x-header", "{json:what}").unwrap_err();
+        assert!(error.message.contains("x-header"));
+        assert!(!error.message.contains("software engineer"));
+    }
+
+    #[test]
+    fn binds_first_term_to_json_body_slot() {
+        let query = JobQuery {
+            terms: vec!["software engineer".to_owned(), "ai engineer".to_owned()],
+            ..JobQuery::default()
+        };
+        let values = template_values("{json:what}", TemplateValues::default(), &query);
+        assert_eq!(
+            values.query.get("what").map(String::as_str),
+            Some("software engineer")
+        );
+    }
+
+    #[test]
+    fn url_and_header_values_with_whitespace_are_rejected() {
+        let values = TemplateValues {
+            query: BTreeMap::from([("term".to_owned(), "software engineer".to_owned())]),
+            ..TemplateValues::default()
+        };
+        let error = render("https://example.test/{query:term}", &values).unwrap_err();
+        assert!(error.message.contains("query:term"));
+        assert!(!error.message.contains("software engineer"));
     }
 }

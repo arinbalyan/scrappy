@@ -35,6 +35,12 @@ whitespace, braces, path separators, query delimiters, scheme prefixes,
 traversal sequences, and other request delimiters. A manifest cannot inject
 a second header or parameter through a placeholder.
 
+Body templates also accept `{json:<name>}` placeholders. They insert a JSON
+string value with escaping, so a search term can be passed as a GraphQL
+variable without breaking the request document. These placeholders are
+rejected in URL and header templates. The first configured search term binds
+to the JSON slot named `what`.
+
 ## Named source sets
 
 Source selection accepts explicit source ids and built-in sets that start with

@@ -1,0 +1,60 @@
+version = 1
+id = "indeed"
+name = "Indeed"
+family = "keyed"
+health = "keyed"
+request = "https://apis.indeed.com/graphql"
+parser = "json"
+fetcher = "plain"
+pagination = "none"
+profile = "none"
+requires_js = false
+requests_per_minute = 30
+max_concurrency = 1
+robots = "allow credentialed job search API use within published quotas"
+attribution = "Indeed"
+credentials = ["SCRAPPY_INDEED_API_KEY"]
+fixtures = ["indeed"]
+
+[request_options]
+method = "POST"
+body = "{{\"query\":\"query GetJobData($what: String) {{ jobSearch(what: $what, limit: 100, sort: RELEVANCE) {{ results {{ job {{ key title sourceEmployerName dateOnIndeed description {{ html }} location {{ countryCode admin1Code city }} compensation {{ estimated {{ currencyCode baseSalary {{ range {{ ... on Range {{ min max }} }} }} }} }} attributes {{ key }} employer {{ name relativeCompanyPageUrl }} recruit {{ viewJobUrl }} }} }} }} }}\",\"variables\":{{\"what\":{json:what}}}}}"
+
+[request_options.headers]
+accept = "application/json"
+accept-language = "en-US,en;q=0.9"
+content-type = "application/json"
+indeed-api-key = "{key:SCRAPPY_INDEED_API_KEY}"
+indeed-co = "US"
+indeed-locale = "en-US"
+indeed-app-info = "appv=193.1; appid=com.indeed.jobsearch; osv=16.6.1; os=ios; dtype=phone"
+user-agent = "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Indeed App 193.1"
+
+[parser_options]
+envelope = ["data", "jobSearch", "results"]
+url_from = "job.key"
+url_prefix = "https://www.indeed.com/viewjob?jk="
+
+[field_aliases.title]
+names = ["job.title"]
+
+[field_aliases.company]
+names = ["job.employer.name", "job.sourceEmployerName"]
+
+[field_aliases.url]
+names = ["job.recruit.viewJobUrl", "job.key"]
+
+[field_aliases.location]
+names = ["job.location.city", "job.location.admin1Code", "job.location.countryCode"]
+
+[field_aliases.description]
+names = ["job.description.html"]
+
+[field_aliases.source_job_id]
+names = ["job.key"]
+
+[field_aliases.date_posted]
+names = ["job.dateOnIndeed"]
+
+[field_aliases.compensation]
+names = ["job.compensation.estimated.currencyCode"]

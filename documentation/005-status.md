@@ -71,6 +71,7 @@ manifest in `src/sources/manifests/` and rerun the generator.
 | huggingfacejobs | Hugging Face Jobs | working | ready | HtmlStatic | plain |
 | icims | iCIMS | requires_slug | ready | Ats | plain |
 | icrunchdata | iCrunchData | blocked | blocked | FeedsApi | plain |
+| indeed | Indeed | keyed | missing_credentials | Keyed | plain |
 | infojobs | InfoJobs | keyed | missing_credentials | Keyed | plain |
 | internshala | Internshala | working | ready | HtmlStatic | plain |
 | ismartrecruit | iSmartRecruit | keyed | missing_credentials | Keyed | plain |

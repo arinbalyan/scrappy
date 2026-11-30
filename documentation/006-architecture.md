@@ -186,6 +186,7 @@ allowlist and documentation/015-security.md for the privacy boundary.
 - Plain fetches reuse one HTTP client per run and send `scrappy/0.1 (+https://github.com/arinbalyan/scrappy)` unless a manifest sets `user-agent`.
 - Challenge detection requires HTML or WAF evidence, so JSON job payloads and ordinary listings are not classified as CAPTCHAs.
 - Credentials resolve through one secret store from `SCRAPPY_<NAME>` and an optional `secrets_file`. Missing credentials produce a keyed outcome with zero requests.
+- Body-only `{json:<name>}` placeholders encode a query term as a JSON string before request validation. URL and header templates reject that placeholder class.
 - Output schema version 2 adds source job ids, salary bounds and currency, typed apply routes, and keeps `fetched_at` separate from `date_posted`.
 
 ## Final hardening additions

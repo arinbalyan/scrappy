@@ -1,0 +1,68 @@
+{
+  "data": {
+    "jobSearch": {
+      "results": [
+        {
+          "job": {
+            "key": "jk-synthetic-001",
+            "title": "Senior Software Engineer",
+            "sourceEmployerName": "Example Systems",
+            "employer": {
+              "name": "Example Systems",
+              "relativeCompanyPageUrl": "/cmp/example-systems"
+            },
+            "dateOnIndeed": 1764432000,
+            "description": {
+              "html": "<p>Build backend services.</p>"
+            },
+            "location": {
+              "countryCode": "US",
+              "admin1Code": "CA",
+              "city": "San Francisco"
+            },
+            "compensation": {
+              "estimated": {
+                "currencyCode": "USD"
+              }
+            },
+            "attributes": [
+              {
+                "key": "DSQF7"
+              }
+            ],
+            "recruit": {
+              "viewJobUrl": "https://www.indeed.com/viewjob?jk=jk-synthetic-001"
+            }
+          }
+        },
+        {
+          "job": {
+            "key": "jk-synthetic-002",
+            "title": "AI Engineer",
+            "sourceEmployerName": "Sample Labs",
+            "employer": {
+              "name": "Sample Labs",
+              "relativeCompanyPageUrl": "/cmp/sample-labs"
+            },
+            "dateOnIndeed": 1764432000,
+            "description": {
+              "html": "<p>Build model pipelines.</p>"
+            },
+            "location": {
+              "countryCode": "US",
+              "admin1Code": "NY",
+              "city": "New York"
+            },
+            "compensation": {
+              "estimated": {
+                "currencyCode": "USD"
+              }
+            },
+            "attributes": [],
+            "recruit": {}
+          }
+        }
+      ]
+    }
+  }
+}

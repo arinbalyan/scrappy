@@ -73,6 +73,15 @@ read path and belongs at the authentication boundary. Credential names
 recognized as `SCRAPPY_*_KEY` or `SCRAPPY_*_TOKEN` are loaded from the
 environment into this type by `from_environment` and `environment_credentials`.
 
+`SecretStore` also reads an optional local secrets file. The ignored
+`.config/secrets` file is the default local location for this workspace and
+should use mode 0600. Environment values take precedence. Diagnostics name a
+missing credential without printing its value.
+
+Request bodies support a `{json:<name>}` placeholder that JSON-encodes the
+bound query term before the request is validated. The placeholder is rejected
+in URLs and headers, so a term cannot alter request structure.
+
 src/cli/diagnostic.rs and src/cli/trace.rs mask tracing fields by name.
 Sensitive fields render as `[redacted]`; URL-shaped fields pass through
 `redact_url`, which removes userinfo, query text, and fragments. Untrusted
