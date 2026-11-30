@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Arin Balyan
-// Last modified: 2026-11-27
+// Last modified: 2026-11-30
 
 // Rust guideline compliant 2026-10-09
 
@@ -109,6 +109,7 @@ fn canonical_tree_is_present() {
         "src/lib.rs".to_owned(),
         "src/cli/mod.rs".to_owned(),
         "src/cli/doctor.rs".to_owned(),
+        "src/cli/health.rs".to_owned(),
         "src/config/mod.rs".to_owned(),
         "src/config/file.rs".to_owned(),
         "src/sources/mod.rs".to_owned(),
@@ -136,6 +137,7 @@ fn canonical_tree_is_present() {
         "src/metrics/mod.rs".to_owned(),
         "tests/cli_contract/mod.rs".to_owned(),
         "tests/cli_contract/doctor.rs".to_owned(),
+        "tests/cli_contract/audit.rs".to_owned(),
         "tests/bridge_contract/mod.rs".to_owned(),
         "tests/config_actions.rs".to_owned(),
         "tests/docs_parity.rs".to_owned(),

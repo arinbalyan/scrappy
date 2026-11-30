@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Arin Balyan
-// Last modified: 2026-11-27
+// Last modified: 2026-11-30
 
 //! Command-line surface for the scrappy binary.
 //!
@@ -9,6 +9,7 @@
 
 pub mod diagnostic;
 pub mod doctor;
+pub mod health;
 pub mod trace;
 
 // Rust guideline compliant 2026-10-09
@@ -58,6 +59,9 @@ pub enum CommandKind {
     /// Check local setup and dependencies.
     #[command(after_help = "Example: scrappy doctor --format json")]
     Doctor(DoctorArgs),
+    /// Audit selected sources with a privacy-safe counts report.
+    #[command(after_help = "Example: scrappy audit --source remoteok --report /tmp/audit.json")]
+    Audit(AuditArgs),
     /// Generate a shell completion script.
     #[command(after_help = "Example: scrappy completion bash")]
     Completion {
@@ -123,6 +127,20 @@ pub struct DoctorArgs {
     /// Apply documented safe repairs.
     #[arg(long)]
     pub fix: bool,
+}
+
+/// Arguments for an opt-in source health audit.
+#[derive(Debug, Args, Default)]
+pub struct AuditArgs {
+    /// Shared config options.
+    #[command(flatten)]
+    pub global: GlobalArgs,
+    /// Source id to audit; may be repeated.
+    #[arg(long)]
+    pub source: Vec<String>,
+    /// Write the same report to this opt-in path.
+    #[arg(long)]
+    pub report: Option<PathBuf>,
 }
 
 /// Configuration actions.

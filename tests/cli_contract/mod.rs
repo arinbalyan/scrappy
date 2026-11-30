@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Arin Balyan
-// Last modified: 2026-11-27
+// Last modified: 2026-11-30
 
 // Rust guideline compliant 2026-10-09
 
+mod audit;
 mod doctor;
 mod harvest;
 
@@ -20,6 +21,7 @@ const COMMANDS: &[&str] = &[
     "config",
     "list-sources",
     "doctor",
+    "audit",
     "completion",
     "version",
 ];
@@ -122,7 +124,7 @@ fn help_lists_every_subcommand() {
 
 #[test]
 fn config_reading_subcommands_expose_global_flags() {
-    for name in ["validate", "doctor", "list-sources"] {
+    for name in ["validate", "doctor", "list-sources", "audit"] {
         let output = binary()
             .args([name, "--help"])
             .output()

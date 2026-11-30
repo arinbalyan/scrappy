@@ -9,6 +9,8 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::io;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::config::Config;
@@ -96,6 +98,8 @@ pub struct RunInput {
     pub config: Config,
     /// Cap and fail-open policy for the run.
     pub policy: ResultPolicy,
+    /// Breaker shared by every source in the run.
+    pub breaker: CircuitBreaker,
     /// Cancellation token for retry waits and the run loop.
     pub cancel: CancelToken,
     /// Stream that receives structured progress events.
@@ -254,7 +258,7 @@ pub async fn run(
         reports: Vec::new(),
     };
     let mut governor = Governor::new();
-    let breaker = CircuitBreaker::default();
+    let breaker = &input.breaker;
     let cancel_receiver = input.cancel.receiver();
     for manifest in selected {
         if *cancel_receiver.borrow() {
@@ -271,17 +275,31 @@ pub async fn run(
         }
         if !robots_allows(&manifest.robots) {
             push_event(&mut summary, input, Some(&manifest.id), "policy_skip");
+            summary.reports.push(SourceReport {
+                source_id: manifest.id.clone(),
+                family: format!("{:?}", manifest.family),
+                outcome: "skipped".to_owned(),
+                stop_reason: "robots_disallow".to_owned(),
+                ..SourceReport::default()
+            });
             continue;
         }
-        let budget = overrides(manifest, &input.config, &mut governor)?;
         if breaker.is_open(&manifest.id) {
             summary.failures.push(format!(
                 "{}: circuit open after repeated challenges",
                 manifest.id
             ));
+            summary.reports.push(SourceReport {
+                source_id: manifest.id.clone(),
+                family: format!("{:?}", manifest.family),
+                outcome: "skipped".to_owned(),
+                stop_reason: "breaker_open".to_owned(),
+                ..SourceReport::default()
+            });
             continue;
         }
-        match run_source(manifest, input, fetcher, &breaker, &budget, &governor).await {
+        let budget = overrides(manifest, &input.config, &mut governor)?;
+        match run_source(manifest, input, fetcher, breaker, &budget, &governor).await {
             Ok(SourceOutcome::Jobs(source_jobs, skipped, report)) => {
                 summary.reports.push(report);
                 summary.skipped += skipped;
@@ -515,10 +533,13 @@ async fn run_source(
         } else {
             0
         };
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&attempts);
         let outcome = retry_async(
             retry_policy,
             &mut cancelled,
             || async {
+                counter.fetch_add(1, Ordering::Relaxed);
                 let response = fetcher.fetch(&request).await?;
                 match classify_status(response.status) {
                     Some(Failure::Throttled(_)) => {
@@ -536,6 +557,9 @@ async fn run_source(
             classify_fetch_error,
         )
         .await;
+        report.retries = report
+            .retries
+            .saturating_add(attempts.load(Ordering::Relaxed).saturating_sub(1));
         if *cancelled.borrow() {
             return Err((
                 RetryOutcome::Cancelled,
@@ -694,10 +718,13 @@ async fn fetch_checked(
     if !method_allows_retry(&request.method, manifest.retry_post) {
         policy.max_retries = 0;
     }
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&attempts);
     let outcome = retry_async(
         policy,
         cancelled,
         || async {
+            counter.fetch_add(1, Ordering::Relaxed);
             let response = fetcher.fetch(&request).await?;
             match classify_status(response.status) {
                 Some(Failure::Throttled(_)) => {
@@ -715,6 +742,9 @@ async fn fetch_checked(
         classify_fetch_error,
     )
     .await;
+    report.retries = report
+        .retries
+        .saturating_add(attempts.load(Ordering::Relaxed).saturating_sub(1));
     outcome.map_err(|(outcome, error)| (outcome, format!("{}: {error}", manifest.id)))
 }
 
@@ -744,10 +774,13 @@ async fn fetch_url_checked(
                 format!("{}: {}", manifest.id, error.message),
             )
         })?;
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&attempts);
     let outcome = retry_async(
         *retry_policy,
         cancelled,
         || async {
+            counter.fetch_add(1, Ordering::Relaxed);
             let response = fetcher.fetch(&request).await?;
             match classify_status(response.status) {
                 Some(Failure::Throttled(_)) => {
@@ -765,6 +798,9 @@ async fn fetch_url_checked(
         classify_fetch_error,
     )
     .await;
+    report.retries = report
+        .retries
+        .saturating_add(attempts.load(Ordering::Relaxed).saturating_sub(1));
     outcome.map_err(|(outcome, error)| (outcome, format!("{}: {error}", manifest.id)))
 }
 
@@ -1197,6 +1233,127 @@ attribution = "Example"
         assert_eq!(jobs.len(), 1);
         assert_eq!(summary.emitted, 1);
         assert_eq!(jobs[0].source_id, "sample");
+    }
+
+    fn manifest_named(id: &str, robots: &str) -> crate::sources::manifest::Manifest {
+        crate::sources::manifest::parse(&format!(
+            r#"version = 1
+id = "{id}"
+name = "Sample"
+family = "feeds_api"
+health = "working"
+request = "https://example.test/jobs"
+parser = "json"
+fetcher = "plain"
+pagination = "none"
+profile = "none"
+requires_js = false
+requests_per_minute = 600
+max_concurrency = 2
+robots = "{robots}"
+attribution = "Example"
+"#
+        ))
+        .expect("manifest parsed")
+    }
+
+    struct BodyFetcher {
+        body: &'static [u8],
+    }
+
+    impl Fetcher for BodyFetcher {
+        fn fetch(
+            &self,
+            _request: &Request,
+        ) -> impl std::future::Future<Output = Result<Response, String>> + Send {
+            std::future::ready(Response::new(
+                "https://example.test/jobs",
+                200,
+                BTreeMap::new(),
+                self.body.to_vec(),
+            ))
+        }
+    }
+
+    struct StatusFetcher {
+        calls: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Fetcher for StatusFetcher {
+        fn fetch(
+            &self,
+            _request: &Request,
+        ) -> impl std::future::Future<Output = Result<Response, String>> + Send {
+            let index = self
+                .calls
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let status = if index == 0 { 500 } else { 200 };
+            std::future::ready(Response::new(
+                "https://example.test/jobs",
+                status,
+                BTreeMap::new(),
+                br#"[{"title":"Engineer","company":"Acme","url":"https://example.test/retry"}]"#
+                    .to_vec(),
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn skipped_sources_have_reports_and_merged_total_is_distinct() {
+        let mut registry = Registry::new();
+        registry.insert(manifest_named("robots-skip", "disallow"));
+        registry.insert(manifest_named("breaker-skip", "allow"));
+        registry.insert(manifest_named("working-source", "allow"));
+        registry.insert(manifest_named("overlap-source", "allow"));
+        let breaker = CircuitBreaker::new(1, Duration::from_secs(300));
+        breaker.record_failure(
+            "breaker-skip",
+            crate::engine::challenge::ChallengeKind::Captcha,
+        );
+        let input = RunInput {
+            sources: vec![
+                "robots-skip".to_owned(),
+                "breaker-skip".to_owned(),
+                "working-source".to_owned(),
+                "overlap-source".to_owned(),
+            ],
+            fetched_at: "2026-11-30T00:00:00Z".to_owned(),
+            breaker,
+            ..RunInput::default()
+        };
+        let body = br#"[{"title":"Engineer","company":"Acme","url":"https://example.test/1"}]"#;
+        let (jobs, summary) = run(&registry, &input, &BodyFetcher { body })
+            .await
+            .expect("pipeline completed");
+        assert_eq!(summary.reports.len(), 4);
+        assert_eq!(summary.reports[0].stop_reason, "robots_disallow");
+        assert_eq!(summary.reports[0].outcome, "skipped");
+        assert_eq!(summary.reports[1].stop_reason, "breaker_open");
+        assert_eq!(summary.reports[1].outcome, "skipped");
+        assert_eq!(jobs.len(), 1);
+        let emitted: usize = summary.reports.iter().map(|report| report.emitted).sum();
+        assert_eq!(emitted, 2);
+        assert_eq!(summary.emitted, 1);
+        assert_eq!(summary.reports[0].retries, 0);
+    }
+
+    #[tokio::test]
+    async fn retry_attempts_are_recorded_per_page() {
+        let mut registry = Registry::new();
+        registry.insert(manifest_named("retry-source", "allow"));
+        let input = RunInput {
+            sources: vec!["retry-source".to_owned()],
+            fetched_at: "2026-11-30T00:00:00Z".to_owned(),
+            ..RunInput::default()
+        };
+        let fetcher = StatusFetcher {
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        };
+        let (_jobs, summary) = run(&registry, &input, &fetcher)
+            .await
+            .expect("pipeline completed");
+        assert_eq!(summary.reports[0].retries, 1);
+        assert_eq!(summary.reports[0].requests, 1);
     }
 
     #[test]

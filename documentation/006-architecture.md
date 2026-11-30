@@ -115,6 +115,30 @@ not stop the run; its sanitized diagnostic appears in the terminal summary
 along with emitted, skipped, and resolved cap counts. Unknown sources still
 fail the run.
 
+## Source health audit
+
+src/cli/health.rs implements the opt-in `audit` command on top of the same
+pipeline::run entry point used by `run`. One invocation selects all requested
+sources and executes them once through one shared RunInput, so rate limits,
+global concurrency, retries, breakers, robots policy, challenge handling, and
+caps follow the same executor policy as a normal run. The command never calls
+the checkpoint module, so resume state stays untouched.
+
+src/metrics/mod.rs owns the report types and aggregation. Start with the
+pipeline's terminal RunSummary and emitted jobs, then derive an AuditReport
+from an allowlist of counters, declared registry metadata, and aggregate
+company or email domains. Untrusted stop reasons are mapped to a closed token
+set, and unregistered source ids are reported as unresolved. Per-source
+emitted counts are summed separately from the merged run total.
+
+The command writes one JSON report to stdout and sanitized progress and
+diagnostics to stderr. An optional `--report` path receives the same JSON
+bytes; it never receives progress text. Audit exits with the run exit-code
+taxonomy: unknown sources are usage errors with empty stdout, per-source
+failures produce a report and exit partial, and challenges exit with the
+attention status. See documentation/003-cli-reference.md for the report
+allowlist and documentation/015-security.md for the privacy boundary.
+
 ## Hardening changes 2026-11-27
 
 - Pagination executes `page`, `offset`, and repeated-request guards with a default 25-request budget per source. A `request_budget` manifest key overrides the default.

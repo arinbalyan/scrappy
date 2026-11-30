@@ -141,3 +141,9 @@ The 2026-11-29 probe used the shared pipeline executor. It covered 107 manifests
 ## Shared-executor harvest
 
 `tests/live/harvest.rs` now calls `scrappy::engine::pipeline::run` per source. It reports the same request count, stop reason, pagination outcomes, and challenge handling as the CLI. The suite remains opt-in and ignored by default.
+
+## Source health audit coverage
+
+`tests/cli_contract/audit.rs` covers the command with scripted and offline inputs. It checks help and shared flags, unknown-source rejection, a partial report with injected failures, the opt-in report path, and unchanged checkpoint state. The binary report-path case uses a custom manifest with a literal private address, so outbound validation rejects the target before any socket is opened. Every audit class in src/metrics/mod.rs is covered by a scripted outcome in that module's unit tests, and a sensitive-value case asserts that addresses, query values, credential-like tokens, raw headers, and failure text never reach JSON or text reports.
+
+Normal tests and CI stay offline. The live suites in `tests/live/` remain ignored and run only when an operator passes `--ignored` explicitly. Use `SCRAPPY_LIVE_ONLY` to bound source selection and the documented rate limits to bound traffic. A live audit is a separate manual action; it is not a CI dependency and never changes declared manifest health.

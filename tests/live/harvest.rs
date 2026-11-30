@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Arin Balyan
-// Last modified: 2026-11-27
+// Last modified: 2026-11-30
 
-//! Opt-in live harvest with record and contact counts.
-//!
-//! Run with `SCRAPPY_LIVE_REPORT=/tmp/report.json` cargo test --test `live_harvest` -- --ignored --nocapture.
-//! The report contains counts only, never addresses or descriptions.
+//! Opt-in live harvest using the shared audit report type.
+//! The report contains counts and domains only, never addresses or bodies.
 
 // Rust guideline compliant 2026-10-09
 
@@ -18,6 +16,7 @@ use scrappy::config::Config;
 use scrappy::config::secret::credential;
 use scrappy::engine::pipeline::{self, RunInput, now_utc};
 use scrappy::fetching::plain::PlainFetcher;
+use scrappy::metrics::{self, AuditReport};
 use scrappy::sources::adapter::TemplateValues;
 use scrappy::sources::manifest::{Manifest, parse};
 use scrappy::sources::registry::Registry;
@@ -26,67 +25,7 @@ use serde_json::Value;
 
 const DEFAULT_REPORT: &str = "/tmp/scrappy-live-report.json";
 
-/// One source row in the harvest report.
-#[derive(Debug, Serialize)]
-struct SourceResult {
-    id: String,
-    name: String,
-    family: String,
-    health: String,
-    outcome: String,
-    http_status: Option<u16>,
-    records: usize,
-    skipped: usize,
-    emails: usize,
-    domains: usize,
-    requests: usize,
-    pages: usize,
-    elapsed_ms: u64,
-    bytes: usize,
-    detail: String,
-}
-
-/// Aggregate counts in the harvest report.
-#[derive(Debug, Serialize, Clone, Copy, Default)]
-struct Totals {
-    sources_probed: usize,
-    sources_with_records: usize,
-    records: usize,
-    skipped: usize,
-    observed_emails: usize,
-    unique_addresses: usize,
-    unique_domains: usize,
-    sources_with_emails: usize,
-}
-
-/// Observed addresses found per source.
-#[derive(Debug, Serialize, Clone)]
-struct EmailSourceCount {
-    source_id: String,
-    emails: usize,
-    records_with_emails: usize,
-}
-
-/// Most frequent address domains in the harvest.
-#[derive(Debug, Serialize)]
-struct DomainCount {
-    domain: String,
-    count: usize,
-}
-
-/// Non-identifying live harvest report.
-#[derive(Debug, Serialize)]
-struct Report {
-    generated_at: String,
-    version: u32,
-    totals: Totals,
-    sources: Vec<SourceResult>,
-    emails_by_source: Vec<EmailSourceCount>,
-    top_domains: Vec<DomainCount>,
-    timing: TimingSummary,
-}
-
-/// Latency and yield summary over working sources.
+/// Non-identifying live timing summary over working sources.
 #[derive(Debug, Serialize)]
 struct TimingSummary {
     working_samples: usize,
@@ -102,6 +41,15 @@ struct TimingSummary {
 struct TimedSource {
     source_id: String,
     elapsed_ms: u64,
+}
+
+/// Live report wrapper with the shared allowlisted audit rows.
+#[derive(Debug, Serialize)]
+struct Report {
+    generated_at: String,
+    version: u32,
+    audit: AuditReport,
+    timing: TimingSummary,
 }
 
 fn root() -> PathBuf {
@@ -202,11 +150,9 @@ fn selected_manifests() -> Vec<Manifest> {
         .cloned()
         .collect();
     assert!(unknown.is_empty(), "unknown live source ids: {unknown:?}");
-    let selected: Vec<Manifest> = all
-        .into_iter()
+    all.into_iter()
         .filter(|manifest| ids.iter().any(|id| id == &manifest.id))
-        .collect();
-    selected
+        .collect()
 }
 
 fn live_only_sources() -> Option<BTreeSet<String>> {
@@ -220,56 +166,9 @@ fn live_only_sources() -> Option<BTreeSet<String>> {
     (!ids.is_empty()).then_some(ids)
 }
 
-fn address_domain(address: &str) -> String {
-    address.rsplit_once('@').map_or_else(
-        || "unknown".to_owned(),
-        |(_, domain)| domain.to_ascii_lowercase(),
-    )
-}
-
-fn new_result(manifest: &Manifest) -> SourceResult {
-    SourceResult {
-        id: manifest.id.clone(),
-        name: manifest.name.clone(),
-        family: format!("{:?}", manifest.family),
-        health: format!("{:?}", manifest.health),
-        outcome: "skipped".to_owned(),
-        http_status: None,
-        records: 0,
-        skipped: 0,
-        emails: 0,
-        domains: 0,
-        requests: 0,
-        pages: 0,
-        elapsed_ms: 0,
-        bytes: 0,
-        detail: String::new(),
-    }
-}
-
-/// Accumulates counts without retaining addresses or descriptions.
-#[derive(Default)]
-struct Harvest {
-    results: Vec<SourceResult>,
-    email_counts: Vec<EmailSourceCount>,
-    addresses: BTreeSet<String>,
-    domains: BTreeMap<String, usize>,
-    totals: Totals,
-}
-
-impl Harvest {
-    /// Fetches one manifest through the shared pipeline executor.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "live report keeps outcome and counters together"
-    )]
-    async fn probe(
-        &mut self,
-        manifest: &Manifest,
-        registry: &Registry,
-        fetcher: &PlainFetcher,
-    ) -> SourceResult {
-        let mut result = new_result(manifest);
+fn value_map(selected: &[Manifest]) -> BTreeMap<String, TemplateValues> {
+    let mut all_values = BTreeMap::new();
+    for manifest in selected {
         let dir = root().join("tests/fixtures").join(&manifest.id);
         let mut values = substitutions(&dir);
         if let Some(slug) = frozen_slug(&dir, manifest).or_else(|| live_slug(manifest)) {
@@ -281,150 +180,17 @@ impl Harvest {
                 .entry(name.clone())
                 .or_insert_with(|| value.clone());
         }
-        let mut all_values = BTreeMap::new();
         all_values.insert(manifest.id.clone(), values);
-        let input = RunInput {
-            sources: vec![manifest.id.clone()],
-            fetched_at: now_utc(),
-            values: all_values,
-            config: Config {
-                email_discovery: Some(true),
-                ..Config::default()
-            },
-            ..RunInput::default()
-        };
-        let started = std::time::Instant::now();
-        let (jobs, summary) = match pipeline::run(registry, &input, fetcher).await {
-            Ok(result) => result,
-            Err(error) => {
-                result.outcome = "environment".to_owned();
-                result.detail = error;
-                result.elapsed_ms =
-                    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-                return result;
-            }
-        };
-        result.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-        if let Some(report) = summary.reports.first() {
-            result.outcome.clone_from(&report.outcome);
-            result.http_status = report.http_status;
-            result.requests = report.requests;
-            result.pages = report.pages;
-            result.bytes = report.bytes;
-            result.skipped = report.skipped_invalid + report.skipped_duplicate;
-            result.detail = report.stop_reason.clone();
-        }
-        if let Some(failure) = summary.failures.first() {
-            result.outcome = if failure.contains("403")
-                || failure.contains("429")
-                || failure.contains("challenge")
-            {
-                "blocked".to_owned()
-            } else if failure.contains("resolution")
-                || failure.contains("request failed")
-                || failure.contains("timeout")
-            {
-                "environment".to_owned()
-            } else {
-                "stale".to_owned()
-            };
-            result.detail = failure.clone();
-        }
-        if result.outcome == "working" && jobs.is_empty() {
-            result.outcome = "stale".to_owned();
-            result.detail = "no emitted records".to_owned();
-        }
-        result.records = jobs.len();
-        let mut source_addresses = BTreeSet::new();
-        let mut source_domains = BTreeSet::new();
-        let mut records_with_emails = 0;
-        for job in &jobs {
-            if !job.emails.is_empty() {
-                records_with_emails += 1;
-            }
-            for email in &job.emails {
-                source_addresses.insert(email.addr.clone());
-                let domain = address_domain(&email.addr);
-                source_domains.insert(domain.clone());
-                *self.domains.entry(domain).or_insert(0) += 1;
-            }
-        }
-        result.emails = jobs.iter().map(|job| job.emails.len()).sum();
-        result.domains = source_domains.len();
-        self.totals.sources_probed += 1;
-        self.totals.records += jobs.len();
-        self.totals.skipped += result.skipped;
-        self.totals.observed_emails += result.emails;
-        if !jobs.is_empty() {
-            self.totals.sources_with_records += 1;
-        }
-        if !source_addresses.is_empty() {
-            self.totals.sources_with_emails += 1;
-        }
-        self.addresses.extend(source_addresses);
-        self.email_counts.push(EmailSourceCount {
-            source_id: manifest.id.clone(),
-            emails: result.emails,
-            records_with_emails,
-        });
-        println!(
-            "[harvest] {}: {} records, {} emails, {} requests, {}",
-            manifest.id, result.records, result.emails, result.requests, result.detail
-        );
-        result
     }
-
-    /// Writes the counts-only JSON report.
-    fn write_report(mut self) {
-        self.totals.unique_addresses = self.addresses.len();
-        self.totals.unique_domains = self.domains.len();
-        let mut top_domains: Vec<DomainCount> = self
-            .domains
-            .into_iter()
-            .map(|(domain, count)| DomainCount { domain, count })
-            .collect();
-        top_domains.sort_by(|left, right| {
-            right
-                .count
-                .cmp(&left.count)
-                .then_with(|| left.domain.cmp(&right.domain))
-        });
-        top_domains.truncate(20);
-        self.email_counts
-            .sort_by_key(|left| std::cmp::Reverse(left.emails));
-        let timing = timing_summary(&self.results);
-        let report = Report {
-            generated_at: now_utc(),
-            version: 2,
-            totals: self.totals,
-            sources: self.results,
-            emails_by_source: self.email_counts,
-            top_domains,
-            timing,
-        };
-        let path =
-            std::env::var("SCRAPPY_LIVE_REPORT").unwrap_or_else(|_| DEFAULT_REPORT.to_owned());
-        let encoded = serde_json::to_string_pretty(&report).expect("report serializes");
-        let mut output = encoded;
-        output.push(10 as char);
-        fs::write(&path, output).expect("report written");
-        println!("[harvest] report written to {path}");
-        println!(
-            "[harvest] totals: {} records, {} observed emails, {} unique addresses across {} sources",
-            report.totals.records,
-            report.totals.observed_emails,
-            report.totals.unique_addresses,
-            report.totals.sources_with_records
-        );
-    }
+    all_values
 }
 
-fn timing_summary(results: &[SourceResult]) -> TimingSummary {
-    let mut timed: Vec<&SourceResult> = results
+fn timing_summary(rows: &[scrappy::metrics::AuditSourceRow]) -> TimingSummary {
+    let mut timed: Vec<&scrappy::metrics::AuditSourceRow> = rows
         .iter()
-        .filter(|result| result.outcome == "working" && result.elapsed_ms > 0)
+        .filter(|row| row.classification == scrappy::metrics::AuditClass::PublicWorking)
         .collect();
-    timed.sort_by_key(|result| result.elapsed_ms);
+    timed.sort_by_key(|row| row.elapsed_ms);
     let percentile = |percent: usize| -> u64 {
         if timed.is_empty() {
             return 0;
@@ -435,9 +201,9 @@ fn timing_summary(results: &[SourceResult]) -> TimingSummary {
     let mut fastest: Vec<TimedSource> = timed
         .iter()
         .take(10)
-        .map(|result| TimedSource {
-            source_id: result.id.clone(),
-            elapsed_ms: result.elapsed_ms,
+        .map(|row| TimedSource {
+            source_id: row.source_id.clone(),
+            elapsed_ms: row.elapsed_ms,
         })
         .collect();
     fastest.sort_by_key(|row| row.elapsed_ms);
@@ -445,9 +211,9 @@ fn timing_summary(results: &[SourceResult]) -> TimingSummary {
         .iter()
         .rev()
         .take(10)
-        .map(|result| TimedSource {
-            source_id: result.id.clone(),
-            elapsed_ms: result.elapsed_ms,
+        .map(|row| TimedSource {
+            source_id: row.source_id.clone(),
+            elapsed_ms: row.elapsed_ms,
         })
         .collect();
     slowest.sort_by_key(|row| std::cmp::Reverse(row.elapsed_ms));
@@ -455,13 +221,13 @@ fn timing_summary(results: &[SourceResult]) -> TimingSummary {
         working_samples: timed.len(),
         median_ms: percentile(50),
         p95_ms: percentile(95),
-        max_ms: timed.last().map_or(0, |result| result.elapsed_ms),
+        max_ms: timed.last().map_or(0, |row| row.elapsed_ms),
         fastest,
         slowest,
     }
 }
 
-/// Run one live harvest and write a non-identifying JSON report.
+/// Run one live harvest and write a counts-only JSON report.
 #[tokio::test]
 #[ignore = "requires live network access and egress"]
 async fn harvest_live_records_and_contacts() {
@@ -470,11 +236,46 @@ async fn harvest_live_records_and_contacts() {
     for manifest in &selected {
         registry.insert(manifest.clone());
     }
+    let ids: Vec<String> = selected
+        .iter()
+        .map(|manifest| manifest.id.clone())
+        .collect();
+    let input = RunInput {
+        sources: ids,
+        fetched_at: now_utc(),
+        config: Config {
+            email_discovery: Some(true),
+            ..Config::default()
+        },
+        values: value_map(&selected),
+        ..RunInput::default()
+    };
     let fetcher = PlainFetcher::new().with_timeout(Duration::from_secs(15));
-    let mut harvest = Harvest::default();
-    for manifest in &selected {
-        let result = harvest.probe(manifest, &registry, &fetcher).await;
-        harvest.results.push(result);
-    }
-    harvest.write_report();
+    let (jobs, summary) = pipeline::run(&registry, &input, &fetcher)
+        .await
+        .expect("pipeline completes");
+    let audit = metrics::aggregate(&registry, &summary, &jobs, &input.fetched_at);
+    let timing = timing_summary(&audit.sources);
+    let report = Report {
+        generated_at: input.fetched_at,
+        version: 3,
+        audit,
+        timing,
+    };
+    let path = std::env::var("SCRAPPY_LIVE_REPORT").unwrap_or_else(|_| DEFAULT_REPORT.to_owned());
+    let encoded = serde_json::to_string_pretty(&report).expect("report serializes");
+    fs::write(&path, format!("{encoded}\n")).expect("report written");
+    println!("[harvest] report written to {path}");
+    println!(
+        "[harvest] totals: {} records across {} sources",
+        report.audit.totals.merged_emitted, report.audit.totals.sources
+    );
+}
+
+#[test]
+fn timing_summary_ignores_empty_samples() {
+    let rows: Vec<scrappy::metrics::AuditSourceRow> = Vec::new();
+    let timing = timing_summary(&rows);
+    assert_eq!(timing.working_samples, 0);
+    assert_eq!(timing.median_ms, 0);
 }

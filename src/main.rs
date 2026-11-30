@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Arin Balyan
-// Last modified: 2026-11-27
+// Last modified: 2026-11-30
 
 // Rust guideline compliant 2026-10-09
 
@@ -62,6 +62,11 @@ fn dispatch(cli: Cli) -> Result<i32, String> {
                 ),
                 cli::DoctorFormat::Text => print!("{}", cli::doctor::render_text(&report)),
             }
+        }
+        CommandKind::Audit(args) => {
+            let (report, code) = cli::health::execute(&args)?;
+            cli::health::write_report(&report, args.report.as_deref())?;
+            return Ok(code);
         }
     }
     Ok(EXIT_OK)

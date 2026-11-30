@@ -78,3 +78,19 @@ Sensitive fields render as `[redacted]`; URL-shaped fields pass through
 `redact_url`, which removes userinfo, query text, and fragments. Untrusted
 free text passes through `safe_text`, so long token-like strings are masked
 before they reach stderr or a doctor report.
+
+## Audit report boundary
+
+The opt-in audit report in src/metrics/mod.rs has a strict allowlist. Each
+source row carries only the source id, registry family, declared health, audit
+classification, outcome, HTTP status, request and page counts, retries, raw
+and emitted counts, skipped counts, bytes, elapsed time, an allowlisted stop
+token, and aggregate company or email domains. Totals carry counts from the
+run summary. A domain is normalized to its host and counted once per record.
+
+Addresses, descriptions, response bodies, request URLs, query strings, raw
+headers, credential values, and unrestricted failure text never enter the
+report. Untrusted stop reasons map to a closed token set, unrecognized
+outcomes collapse to `unresolved`, and generated timestamps pass through
+`safe_text`. Diagnostics stay on stderr and use the same redaction helpers.
+The audit command never reads or writes checkpoint or resume state.

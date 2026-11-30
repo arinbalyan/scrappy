@@ -36,11 +36,11 @@ Every Rust task MUST load `.codex/skills/ms-rust/SKILL.md` and the applicable gu
 - [x] 5.4 Update affected behavior documents and regenerate `documentation/005-status.md`; verify docs parity and source listing JSON contract remain unchanged.
 ## 6. Health classification and audit reporting
 
-- [ ] 6.1 Populate `SourceReport.retries` and add report rows for robots skips and breaker-open skips in `src/engine/pipeline.rs`; verify scripted tests show those rows and distinct merged totals.
-- [ ] 6.2 Add allowlisted aggregation and rendering in `src/metrics/mod.rs` with scripted offline tests; verify no address, description, body, query string, raw header, or credential appears in a report.
-- [ ] 6.3 Add the opt-in audit command in `src/cli/mod.rs`, `src/cli/health.rs`, and `src/main.rs` with stdout report and stderr progress separation; verify CLI contract tests cover unknown source, partial status, report path, and unchanged checkpoint state.
-- [ ] 6.4 Migrate `tests/live/harvest.rs` to the shared report type, drop address retention, and sanitize detail; verify ignored live tests compile with the normal gates.
-- [ ] 6.5 Document the audit command, taxonomy, privacy boundary, and CI isolation in `documentation/003-cli-reference.md`, `006-architecture.md`, `014-testing.md`, `015-security.md`, and `tests/live/README.md`; verify docs parity passes.
+- [x] 6.1 Populate `SourceReport.retries` and add report rows for robots skips and breaker-open skips in `src/engine/pipeline.rs`; verify scripted tests show those rows and distinct merged totals.
+- [x] 6.2 Add allowlisted aggregation and rendering in `src/metrics/mod.rs` with scripted offline tests; verify no address, description, body, query string, raw header, or credential appears in a report.
+- [x] 6.3 Add the opt-in audit command in `src/cli/mod.rs`, `src/cli/health.rs`, and `src/main.rs` with stdout report and stderr progress separation; verify CLI contract tests cover unknown source, partial status, report path, and unchanged checkpoint state.
+- [x] 6.4 Migrate `tests/live/harvest.rs` to the shared report type, drop address retention, and sanitize detail; verify ignored live tests compile with the normal gates.
+- [x] 6.5 Document the audit command, taxonomy, privacy boundary, and CI isolation in `documentation/003-cli-reference.md`, `006-architecture.md`, `014-testing.md`, `015-security.md`, and `tests/live/README.md`; verify docs parity passes.
 ## 7. Documentation drift and deferred sources
 
 - [ ] 7.1 Add offline parity that checks the canonical `Health:` line in `documentation/scrapers/` against manifest health; verify drift fails with source and both values.
