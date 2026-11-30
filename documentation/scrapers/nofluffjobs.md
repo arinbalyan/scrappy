@@ -2,7 +2,7 @@
 
 Source id: nofluffjobs
 Family: feeds_api
-Health: working
+Health: blocked
 Endpoint: GET https://nofluffjobs.com/api/posting
 Parser: json with field aliases
 Fetcher: plain
@@ -33,3 +33,10 @@ Attribution: NoFluffJobs
 
 - The public `/api/posting` response exceeded 63 MB in a 30-second probe and was still streaming.
 - Buffering that response is not safe for the default memory ceiling. The source is marked blocked until a filtered or paginated endpoint is documented.
+
+## Deferred source reason 2026-11-30
+
+Audit class: unredeemable with the current route. The GET posting endpoint
+returns an oversized public response and the bounded POST search route needs
+request-body support plus a fresh fixture. The manifest stays `blocked`; no
+bypass is added. Evidence: `documentation/audits/oculus-hardening-plan-2026-11-27.md`.

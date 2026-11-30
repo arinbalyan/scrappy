@@ -22,3 +22,10 @@ Attribution: Web3 Career
 - 2026-11-26: Ported from historical behavior into the manifest adapter with synthetic fixtures.
 - 2026-11-26: Live probe returned HTTP 404 for the assumed jobs path; endpoint needs correction before use.
 - 2026-11-27: Live validation returned HTTP 404 for the assumed jobs path. Health is keyed because WEB3CAREER_API_TOKEN is required; the endpoint path still needs correction before a keyed probe can verify records.
+
+## Deferred source reason 2026-11-30
+
+Audit class: credential-only. WEB3CAREER_API_TOKEN is mandatory, and the
+assumed v1 path still needs verification with a real token. The manifest stays
+`keyed`; no credential value or bypass is added. Evidence:
+`documentation/audits/source-taxonomy-2026-11-27.md`.

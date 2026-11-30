@@ -2,7 +2,7 @@
 
 Source id: bamboohr
 Family: ats
-Health: requires_slug
+Health: working
 Endpoint: GET https://{slug}.bamboohr.com/careers/list
 Parser: JSON with result envelope
 Fetcher: plain

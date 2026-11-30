@@ -2,7 +2,7 @@
 
 Source id: careeronestop
 Family: feeds_api
-Health: working
+Health: stale
 Endpoint: GET https://api.careeronestop.org/v1/jobsearch/anonymous/{search}/{location}/50/relevance/asc/0/25/0
 Parser: JSON with Jobs envelope
 Fetcher: plain
@@ -30,3 +30,10 @@ Rate: 30 requests per minute
 ## Environment classification 2026-11-27
 
 - The public API timed out in repeated probes. The source is marked stale pending a clean-egress re-probe.
+
+## Deferred source reason 2026-11-30
+
+Audit class: environment-only. A live probe failed before a job payload was
+available, so the failure describes the test egress rather than a verified
+route break. The manifest stays `stale`; no bypass is added. Evidence:
+`documentation/audits/oculus-hardening-plan-2026-11-27.md`.

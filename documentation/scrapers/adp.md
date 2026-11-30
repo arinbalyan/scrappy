@@ -37,3 +37,10 @@ Slugs: example-co (seed placeholder)
 ## Viability classification 2026-11-27
 
 - Class: blocked. Workforce Now needs a tenant GUID and a candidate-site flow outside the current manifest.
+
+## Deferred source reason 2026-11-30
+
+Audit class: unredeemable. The tenant identifier is a customer-specific GUID
+and no public tenant was verified; the placeholder tenant returns HTTP 404.
+The manifest stays `blocked` and no tenant discovery or bypass is added.
+Evidence: `documentation/audits/source-taxonomy-2026-11-27.md`.

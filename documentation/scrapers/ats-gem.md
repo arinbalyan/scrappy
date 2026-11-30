@@ -2,7 +2,7 @@
 
 Source id: ats-gem
 Family: ats
-Health: requires_slug
+Health: working
 Endpoint: GET https://api.gem.com/job_board/v0/{slug}/job_posts/
 Parser: json
 Fetcher: plain

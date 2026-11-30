@@ -42,6 +42,11 @@ registered fixture set must contain the six canonical files listed in
 `tests/fixtures/README.md`. Manifests may name credentials but must never carry
 a credential value or secret.
 
+When a behavior document has a canonical `Health:` line, the offline parity
+check requires it to match the manifest health. A mismatch fails with the
+source id and both values. Deferred sources record a reason in a
+`## Deferred source reason` section of their behavior document; the recorded
+class is a report outcome and does not change manifest health.
 ## Optional metadata schema
 
 All fields below are optional and default to empty. Version one remains the

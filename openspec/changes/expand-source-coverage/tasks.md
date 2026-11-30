@@ -43,9 +43,9 @@ Every Rust task MUST load `.codex/skills/ms-rust/SKILL.md` and the applicable gu
 - [x] 6.5 Document the audit command, taxonomy, privacy boundary, and CI isolation in `documentation/003-cli-reference.md`, `006-architecture.md`, `014-testing.md`, `015-security.md`, and `tests/live/README.md`; verify docs parity passes.
 ## 7. Documentation drift and deferred sources
 
-- [ ] 7.1 Add offline parity that checks the canonical `Health:` line in `documentation/scrapers/` against manifest health; verify drift fails with source and both values.
-- [ ] 7.2 Record explicit reasons for challenged, credential-only, environment-only, and unredeemable sources in their behavior documents; verify no new bypass behavior appears and all documents exist.
-- [ ] 7.3 Regenerate `documentation/005-status.md` from the registry; verify generated status matches every manifest state.
+- [x] 7.1 Add offline parity that checks the canonical `Health:` line in `documentation/scrapers/` against manifest health; verify drift fails with source and both values.
+- [x] 7.2 Record explicit reasons for challenged, credential-only, environment-only, and unredeemable sources in their behavior documents; verify no new bypass behavior appears and all documents exist.
+- [x] 7.3 Regenerate `documentation/005-status.md` from the registry; verify generated status matches every manifest state.
 ## 8. Integration verification
 
 - [ ] 8.1 Run `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo doc --no-deps`, and `cargo test --locked`; verify all pass with networking disabled.

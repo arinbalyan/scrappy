@@ -36,3 +36,10 @@ Attribution: YC Jobs
 - 2026-11-27, follow-up check: The GET jobs page still resolves as a public listing URL and the fixture replays through it. The earlier 404 did not yield a verified replacement endpoint. Health stays blocked because the derived-key POST flow is not ported; the working GET fallback cannot change that label on its own.
 
 - 2026-11-26: GET/HTML fallback representation, generic fixtures, and offline replay recorded during the Tier 1 port; POST and derived-key flow remain unported.
+
+## Deferred source reason 2026-11-30
+
+Audit class: unredeemable. The working route needs a derived frontend key and
+POST, while the GET fallback is an incomplete public listing. The manifest
+stays `blocked`; no key derivation or bypass is added. Evidence:
+`documentation/audits/source-taxonomy-2026-11-27.md`.

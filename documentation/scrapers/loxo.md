@@ -31,3 +31,10 @@ Rate: 30 requests per minute
 ## Viability classification 2026-11-27
 
 - Class: blocked. No public tenant API or seed was found.
+
+## Deferred source reason 2026-11-30
+
+Audit class: unredeemable. HTTP 403 and the absence of a documented public
+tenant API leave no verified route. The manifest stays `blocked`; no tenant
+discovery or bypass is added. Evidence:
+`documentation/audits/source-taxonomy-2026-11-27.md`.

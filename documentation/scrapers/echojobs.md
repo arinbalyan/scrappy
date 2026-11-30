@@ -2,7 +2,7 @@
 
 Source id: echojobs
 Family: feeds_api
-Health: working
+Health: blocked
 Endpoint: GET https://echojobs.io/api/jobs
 Parser: json with field aliases
 Fetcher: plain
@@ -29,3 +29,10 @@ Attribution: EchoJobs
 
 - Two live probes returned HTTP 429 before a body was available.
 - The source is marked blocked until its documented quota and Retry-After behavior are confirmed.
+
+## Deferred source reason 2026-11-30
+
+Audit class: environment-only. The documented endpoint answers HTTP 429 from
+the test egress before a job payload is available. The manifest stays
+`blocked`; no retry or bypass beyond the shared engine policy is added.
+Evidence: `documentation/audits/source-taxonomy-2026-11-27.md`.

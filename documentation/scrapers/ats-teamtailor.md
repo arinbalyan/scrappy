@@ -2,7 +2,7 @@
 
 Source id: ats-teamtailor
 Family: ats
-Health: requires_slug
+Health: working
 Endpoint: GET https://career.teamtailor.com/widget/jobs/{slug}
 Parser: JSON with data envelope
 Fetcher: plain

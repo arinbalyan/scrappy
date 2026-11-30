@@ -2,7 +2,7 @@
 
 Source id: jobvite
 Family: ats
-Health: requires_slug
+Health: working
 Endpoint: GET https://jobs.jobvite.com/api/v2/job-feed/{slug}
 Parser: JSON with `requisitions` envelope
 Fetcher: plain

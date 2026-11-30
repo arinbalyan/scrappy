@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Arin Balyan
-// Last modified: 2026-11-29
+// Last modified: 2026-11-30
 
 //! Offline parity checks for the bundled source registry.
 //!
@@ -106,6 +106,17 @@ fn assert_behavior_doc(manifest: &Manifest) {
     );
 }
 
+fn documented_health(path: &Path) -> Option<String> {
+    let text = fs::read_to_string(path).expect("behavior document is readable");
+    text.lines().find_map(|line| {
+        line.trim()
+            .strip_prefix("Health:")
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+    })
+}
+
 fn assert_fixtures(manifest: &Manifest) {
     let dir = root().join("tests/fixtures").join(&manifest.id);
     assert!(
@@ -168,6 +179,28 @@ fn manifests_match_files_documents_and_health_states() {
         assert_known_health(manifest);
         assert_behavior_doc(manifest);
     }
+}
+
+#[test]
+fn behavior_docs_match_manifest_health() {
+    let (_, registry) = bundled();
+    let mut drift = Vec::new();
+    for manifest in registry.iter() {
+        let path = root()
+            .join("documentation/scrapers")
+            .join(format!("{}.md", manifest.id));
+        let Some(documented) = documented_health(&path) else {
+            continue;
+        };
+        let declared = health_label(manifest.health);
+        if documented != declared {
+            drift.push(format!(
+                "{}: document={documented} manifest={declared}",
+                manifest.id
+            ));
+        }
+    }
+    assert!(drift.is_empty(), "health line drift: {drift:?}");
 }
 
 #[test]

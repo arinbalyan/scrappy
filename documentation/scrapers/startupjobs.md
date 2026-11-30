@@ -25,3 +25,9 @@ Attribution: Startup Jobs
 
 - 2026-11-26: Ported from historical behavior into the manifest adapter with synthetic fixtures.
 - 2026-11-26: Live probe returned a Cloudflare challenge; health changed to blocked.
+
+## Deferred source reason 2026-11-30
+
+Audit class: challenge-only. An unresolved challenge returns HTTP 403 on the
+public API path. The manifest stays `blocked`; no browser challenge bypass is
+added. Evidence: `documentation/audits/source-taxonomy-2026-11-27.md`.

@@ -132,6 +132,13 @@ tests, behavior doc, and generated status are updated together.
 - The live suite stays ignored and must be run explicitly with `--ignored`.
 - Challenge fixtures cover JSON payloads that mention CAPTCHA text and WAF HTML that must still be classified as a challenge.
 
+- `tests/source_registry_contract.rs` compares each canonical `Health:` line in
+  `documentation/scrapers/` with the source manifest and names both values on
+  drift. The check is offline and makes no network request.
+- Deferred sources record an audit class and explicit reason in a
+  `## Deferred source reason` section. The reasons cover challenge-only,
+  credential-only, environment-only, and unredeemable outcomes and add no
+  bypass behavior.
 ## Hardened live results
 
 The 2026-11-27 hardened probe covered 107 manifests and returned 7,155 records from 58 working sources. It observed 306 email mentions in 172 addresses over 148 domains. Median source latency was 1,442 ms, p95 was 4,899 ms, and the slowest working source took 12,864 ms.

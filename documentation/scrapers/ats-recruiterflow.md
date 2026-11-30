@@ -30,3 +30,10 @@ Concurrency: 1
 ## Viability classification 2026-11-27
 
 - Class: requires_slug. The seed is the API key itself, so the source is credential-only.
+
+## Deferred source reason 2026-11-30
+
+Audit class: credential-only. The seed is sent in the RF-Api-Key header, so a
+public board slug cannot grant access. The manifest keeps its current health
+and adds no credential value or bypass. Evidence:
+`documentation/audits/source-taxonomy-2026-11-27.md`.

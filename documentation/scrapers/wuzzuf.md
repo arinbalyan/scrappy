@@ -2,7 +2,7 @@
 
 Source id: wuzzuf
 Family: html_static
-Health: working
+Health: blocked
 Endpoint: GET https://wuzzuf.net/search/jobs/?q={query:term}
 Parser: html with selectors
 Fetcher: plain
@@ -39,3 +39,10 @@ Slugs: none
 ## Live relabel 2026-11-27
 
 - Live probe observed the endpoint as `blocked`. The manifest health was corrected to match the observed outcome.
+
+## Deferred source reason 2026-11-30
+
+Audit class: challenge-only. The static search page returns HTTP 403 and no
+alternate public markup has been verified. The manifest stays `blocked`; no
+challenge bypass is added. Evidence:
+`documentation/audits/source-taxonomy-2026-11-27.md`.

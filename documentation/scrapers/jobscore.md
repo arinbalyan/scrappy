@@ -2,7 +2,7 @@
 
 Source id: jobscore
 Family: ats
-Health: requires_slug
+Health: working
 Endpoint: GET https://careers.jobscore.com/jobs/{slug}/feed.json?sort=date&limit=25
 Parser: JSON root array
 Fetcher: plain

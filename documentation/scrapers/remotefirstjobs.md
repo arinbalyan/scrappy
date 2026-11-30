@@ -2,7 +2,7 @@
 
 Source id: remotefirstjobs
 Family: feeds_api
-Health: working
+Health: blocked
 Endpoint: GET https://remotefirstjobs.com/feed/
 Parser: rss with title pattern `:`, company first
 Fetcher: plain
@@ -27,3 +27,10 @@ Attribution: Remote First Jobs
 ## Live relabel 2026-11-27
 
 - Live probe observed the endpoint as `blocked`. The manifest health was corrected to match the observed outcome.
+
+## Deferred source reason 2026-11-30
+
+Audit class: challenge-only. The documented feed returns HTTP 403 and no
+replacement public feed has been verified. The manifest stays `blocked`; no
+challenge bypass is added. Evidence:
+`documentation/audits/source-taxonomy-2026-11-27.md`.

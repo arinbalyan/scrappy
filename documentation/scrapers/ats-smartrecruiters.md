@@ -2,7 +2,7 @@
 
 Source id: ats-smartrecruiters
 Family: ats
-Health: requires_slug
+Health: working
 Endpoint: GET https://api.smartrecruiters.com/v1/companies/{slug}/jobs?offset=0&limit={query:limit}
 Parser: json
 Fetcher: plain

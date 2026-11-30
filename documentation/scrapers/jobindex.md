@@ -2,7 +2,7 @@
 
 Source id: jobindex
 Family: html_static
-Health: working
+Health: stale
 Endpoint: GET https://www.jobindex.dk/jobsoegning?q={query:term}
 Parser: json with embedded Stash variable
 Fetcher: plain
@@ -37,3 +37,10 @@ Slugs: none
 ## Live relabel 2026-11-27
 
 - Live probe observed the endpoint as `stale`. The manifest health was corrected to match the observed outcome.
+
+## Deferred source reason 2026-11-30
+
+Audit class: environment-only. A live probe saw a challenged or variant page
+without the embedded job payload. The manifest stays `stale`; no browser
+bypass is added. Evidence:
+`documentation/audits/oculus-hardening-plan-2026-11-27.md`.

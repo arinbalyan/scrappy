@@ -19,9 +19,15 @@ Attribution: Snagajob
 ## Break and fix log
 - 2026-11-27: The latest live sweep kept snagajob in the blocked section with
   HTTP 403. The earlier Cloudflare challenge remains the relevant evidence;
-  re-probe with browser emulation from an unrestricted network before
-  changing the manifest health.
+  re-probe from an unrestricted network before changing the manifest health.
 - 2026-11-27: Live validation returned HTTP 403, consistent with the blocked health. The run environment may restrict outbound hosts.
 
 - 2026-11-26: Ported from historical behavior into the manifest adapter with synthetic fixtures.
 - 2026-11-26: Live probe returned an HTTP 403 Cloudflare challenge, including with a browser User-Agent, so health changed to blocked.
+
+## Deferred source reason 2026-11-30
+
+Audit class: challenge-only. Cloudflare returns HTTP 403 even with a browser
+User-Agent, so header shaping cannot redeem the route. The manifest stays
+`blocked`; browser emulation or cookie replay is not used as a bypass.
+Evidence: `documentation/audits/source-taxonomy-2026-11-27.md`.

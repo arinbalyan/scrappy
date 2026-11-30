@@ -2,7 +2,7 @@
 
 Source id: ats-ashby
 Family: ats
-Health: requires_slug
+Health: working
 Endpoint: GET https://api.ashbyhq.com/posting-api/job-board/{slug}
 Parser: json
 Fetcher: plain

@@ -2,7 +2,7 @@
 
 Source id: hiringcafe
 Family: html_static
-Health: working
+Health: blocked
 Endpoint: GET https://hiring.cafe/
 Parser: json
 Fetcher: plain
@@ -34,3 +34,10 @@ Slugs: none
 ## Live relabel 2026-11-27
 
 - Live probe observed the endpoint as `blocked`. The manifest health was corrected to match the observed outcome.
+
+## Deferred source reason 2026-11-30
+
+Audit class: challenge-only. The homepage embeds job hits, but an automated
+request receives a challenge response. The manifest stays `blocked`; no browser
+escalation or challenge bypass is wired. Evidence:
+`documentation/audits/oculus-hardening-plan-2026-11-27.md`.

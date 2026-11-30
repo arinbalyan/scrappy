@@ -2,7 +2,7 @@
 
 Source id: jobylon
 Family: ats
-Health: requires_slug
+Health: working
 Endpoint: GET https://feed.jobylon.com/feeds/{slug}/?format=json
 Parser: json array
 Fetcher: plain

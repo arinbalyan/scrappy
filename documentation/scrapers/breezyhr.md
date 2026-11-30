@@ -2,7 +2,7 @@
 
 Source id: breezyhr
 Family: ats
-Health: requires_slug
+Health: working
 Endpoint: GET https://{slug}.breezy.hr/json
 Parser: JSON root array
 Fetcher: plain

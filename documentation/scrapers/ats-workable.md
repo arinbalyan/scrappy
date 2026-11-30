@@ -2,7 +2,7 @@
 
 Source id: ats-workable
 Family: ats
-Health: requires_slug
+Health: working
 Endpoint: GET https://apply.workable.com/api/v1/widget/accounts/{slug}
 Parser: json
 Fetcher: plain

@@ -2,7 +2,7 @@
 
 Source id: themuse
 Family: feeds_api
-Health: working
+Health: stale
 Endpoint: GET https://www.themuse.com/api/public/jobs?page=0&descending=true
 Parser: json with `results` envelope
 Fetcher: plain
@@ -31,3 +31,10 @@ Attribution: The Muse
 ## Live relabel 2026-11-27
 
 - Live probe observed the endpoint as `stale`. The manifest health was corrected to match the observed outcome.
+
+## Deferred source reason 2026-11-30
+
+Audit class: environment-only. The public API path answers HTTP 403 from the
+test egress and no verified replacement route is recorded. The manifest stays
+`stale`; no challenge bypass is added. Evidence:
+`documentation/audits/source-taxonomy-2026-11-27.md`.

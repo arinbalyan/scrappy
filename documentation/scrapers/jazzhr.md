@@ -24,3 +24,10 @@ Credentials: JAZZHR_API_KEY
 
 - 2026-11-26: Ported from historical behavior with a keyed manifest and synthetic credential fixture.
 - 2026-11-26: Historical status docs list the JAZZHR_API_KEY requirement and 21 populated seeds; health stays keyed because the credential is mandatory.
+
+## Deferred source reason 2026-11-30
+
+Audit class: credential-only. JAZZHR_API_KEY is required to build a request,
+and no public board route is declared. The manifest stays `keyed` with the
+credential named only; no key value or bypass is added. Evidence:
+`documentation/audits/source-taxonomy-2026-11-27.md`.

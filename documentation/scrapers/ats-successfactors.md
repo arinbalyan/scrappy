@@ -38,3 +38,10 @@ Slugs: example-co (seed placeholder)
 ## Viability classification 2026-11-27
 
 - Class: stale. OData access is tenant-role-gated and public boards use custom domains.
+
+## Deferred source reason 2026-11-30
+
+Audit class: environment-only. The OData route is tenant-role-gated and public
+postings use custom career-site domains; no verified public tenant is
+available. The manifest stays `stale`; no role escalation or bypass is added.
+Evidence: `documentation/audits/source-taxonomy-2026-11-27.md`.

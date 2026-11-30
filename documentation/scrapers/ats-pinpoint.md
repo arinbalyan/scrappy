@@ -2,7 +2,7 @@
 
 Source id: ats-pinpoint
 Family: ats
-Health: requires_slug
+Health: working
 Endpoint: GET https://{slug}.pinpointhq.com/postings.json
 Parser: JSON with data envelope
 Fetcher: plain
