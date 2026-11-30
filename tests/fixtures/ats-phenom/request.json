@@ -1,8 +1,10 @@
 {
-  "method": "GET",
-  "url": "https://jobs.example-co.com/api/jobs?offset=0&limit=25",
+  "method": "POST",
+  "url": "https://jobs.example-co.com/widgets",
   "headers": {
     "accept": "application/json",
+    "content-type": "application/json",
     "user-agent": "Mozilla/5.0"
-  }
+  },
+  "body": "{\"limit\":25,\"offset\":0,\"filters\":{\"department\":\"engineering\"}}"
 }

@@ -30,10 +30,10 @@ Every Rust task MUST load `.codex/skills/ms-rust/SKILL.md` and the applicable gu
 - [x] 4.3 Record dated break and fix entries and seed evidence in each affected `documentation/scrapers/<source_id>.md`; verify docs parity and generated `documentation/005-status.md` match manifest health.
 ## 5. Tier two composite sources
 
-- [ ] 5.1 Add composite tuples for `ats-workday` using the existing POST pattern; verify fixture replay renders host, tenant, site, and body correctly.
-- [ ] 5.2 Add composite tuples for `ats-ukg` with tenant code, board id, and POST body; verify fixture replay and pagination behavior.
-- [ ] 5.3 Add composite tuples and facet slicing for `ats-phenom`; verify fixture replay covers host and faceted body values.
-- [ ] 5.4 Update affected behavior documents and regenerate `documentation/005-status.md`; verify docs parity and source listing JSON contract remain unchanged.
+- [x] 5.1 Add composite tuples for `ats-workday` using the existing POST pattern; verify fixture replay renders host, tenant, site, and body correctly.
+- [x] 5.2 Add composite tuples for `ats-ukg` with tenant code, board id, and POST body; verify fixture replay and pagination behavior.
+- [x] 5.3 Add composite tuples and facet slicing for `ats-phenom`; verify fixture replay covers host and faceted body values.
+- [x] 5.4 Update affected behavior documents and regenerate `documentation/005-status.md`; verify docs parity and source listing JSON contract remain unchanged.
 ## 6. Health classification and audit reporting
 
 - [ ] 6.1 Populate `SourceReport.retries` and add report rows for robots skips and breaker-open skips in `src/engine/pipeline.rs`; verify scripted tests show those rows and distinct merged totals.

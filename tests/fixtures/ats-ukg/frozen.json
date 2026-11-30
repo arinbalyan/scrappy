@@ -1,7 +1,11 @@
 {
-  "fetched_at": "2026-11-26T00:00:00Z",
+  "fetched_at": "2026-11-30T00:00:00Z",
   "substitutions": {
-    "slug": "example-co"
+    "host": "recruiting.ultipro.com",
+    "tenant": "QUE1003QSTX",
+    "site": "5dcfdc99-74ef-40c7-803a-1e5bd5fefa87",
+    "facet:category": "engineering",
+    "query:page": "1"
   }
 }
 

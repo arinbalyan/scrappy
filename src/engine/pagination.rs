@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Arin Balyan
-// Last modified: 2026-11-29
+// Last modified: 2026-11-30
 
 //! Manifest pagination strategies.
 //!
@@ -9,6 +9,8 @@
 //! fanout. See documentation/006-architecture.md.
 
 // Rust guideline compliant 2026-10-09
+
+use crate::sources::adapter::EffectiveRequest;
 
 /// Largest page count or offset page count accepted from a manifest.
 pub const MAX_PAGES: u32 = 1000;
@@ -140,17 +142,28 @@ pub fn parse(text: &str) -> Strategy {
     Strategy::None
 }
 
-/// Return true when the request template can consume the strategy value.
+/// Return true when the effective request can consume the strategy value.
+///
+/// Pagination placeholders may live in the URL or in a seeded POST body, so
+/// both parts of the request are inspected.
 #[must_use]
-pub fn template_supports(request: &str, strategy: &Strategy) -> bool {
-    strategy
-        .query_key()
-        .is_some_and(|key| request.contains(&format!("{{query:{key}}}")))
+pub fn effective_template_supports(request: &EffectiveRequest, strategy: &Strategy) -> bool {
+    let Some(name) = strategy.query_key() else {
+        return false;
+    };
+    let key = format!("{{query:{name}}}");
+    request.template.contains(&key)
+        || request
+            .options
+            .body
+            .as_deref()
+            .is_some_and(|body| body.contains(&key))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sources::manifest::RequestOptions;
 
     #[test]
     fn parses_page_ranges() {
@@ -197,18 +210,47 @@ mod tests {
 
     #[test]
     fn template_must_use_the_placeholder() {
-        assert!(template_supports(
-            "https://x/?page={query:page}",
+        let request = |template: &str| EffectiveRequest {
+            template: template.to_owned(),
+            options: RequestOptions::default(),
+        };
+        assert!(effective_template_supports(
+            &request("https://x/?page={query:page}"),
             &parse("page:2")
         ));
-        assert!(!template_supports("https://x/?page=1", &parse("page:2")));
+        assert!(!effective_template_supports(
+            &request("https://x/?page=1"),
+            &parse("page:2")
+        ));
+    }
+
+    #[test]
+    fn seeded_body_placeholder_enables_pagination() {
+        let request = EffectiveRequest {
+            template: "https://x/widgets".to_owned(),
+            options: RequestOptions {
+                body: Some(r#"{"page":{query:page}}"#.to_owned()),
+                ..RequestOptions::default()
+            },
+        };
+        assert!(effective_template_supports(&request, &parse("page:2")));
+        assert!(!effective_template_supports(
+            &request,
+            &parse("offset:20:10")
+        ));
     }
 
     #[test]
     fn seed_override_template_enables_pagination() {
-        let manifest_template = "https://x/?page=1";
-        let seed_template = "https://x/?page={query:page}";
-        assert!(!template_supports(manifest_template, &parse("page:2")));
-        assert!(template_supports(seed_template, &parse("page:2")));
+        let plain = EffectiveRequest {
+            template: "https://x/?page=1".to_owned(),
+            options: RequestOptions::default(),
+        };
+        let seeded = EffectiveRequest {
+            template: "https://x/?page={query:page}".to_owned(),
+            options: RequestOptions::default(),
+        };
+        assert!(!effective_template_supports(&plain, &parse("page:2")));
+        assert!(effective_template_supports(&seeded, &parse("page:2")));
     }
 }

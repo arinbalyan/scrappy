@@ -2,29 +2,42 @@
 
 Source id: ats-workday
 Family: ats
-Health: requires_slug
-Endpoint: POST https://{slug}.wd5.myworkdayjobs.com/wday/cxs/{slug}/External/jobs
+Health: working
+Endpoint: POST https://{host}/wday/cxs/{tenant}/{site}/jobs
 Parser: JSON with jobPostings envelope
 Fetcher: plain
 Rate: 30 requests per minute
 Concurrency: 1
+Pagination: offset:20:10
 
 ## Behavior
 
-- The seed supplies both the tenant subdomain and site path in the URL.
-- The request posts a fixed JSON body with limit 20, offset 0, and empty search text.
+- The selected seed supplies the host, tenant code, and career-site path in the URL.
+- The request posts a JSON body with limit 20, an offset placeholder, and empty search text.
+- The first declared seed is used by default. The legacy slug, tenant, and site remain in the manifest for callers that supply them.
 - The jobPostings envelope holds postings. Fixtures carry explicit URLs and company values because the historical code composed them from externalPath and the tenant.
 - Location comes from locationsText; company comes from the slug.
 
 ## Quirks
 
-- Multi-token seeds for alternate WD numbers and sites stay outside the manifest; the default is wd5 and External.
-- A composite seed supplies tenant and site values for the POST URL, and host placeholders for regional endpoints. Facet values render in a seeded request body with doubled JSON braces.
+- A seed supplies a complete host, tenant, and site tuple because the data-centre number and site path differ by tenant.
+- The offset placeholder in the seeded body enables pagination detection through the effective request.
 - Seed request options can override the method and headers. Seed headers win on collision, and derived parser headers are applied first.
-- Offset pagination and regex extraction of job IDs stay outside the adapter.
+- Regex extraction of job IDs stays outside the adapter.
+
+## Composite tuples 2026-11-30
+
+| Seed | Host | Tenant | Site |
+| --- | --- | --- | --- |
+| `nvidia-wd5` (default) | `nvidia.wd5.myworkdayjobs.com` | `nvidia` | `NVIDIAExternalCareerSite` |
+| `salesforce-wd12` | `salesforce.wd12.myworkdayjobs.com` | `salesforce` | `External_Career_Site` |
+| `target-wd5` | `target.wd5.myworkdayjobs.com` | `target` | `TargetCareers` |
+
+The rendered default request is POST https://nvidia.wd5.myworkdayjobs.com/wday/cxs/nvidia/NVIDIAExternalCareerSite/jobs with body `{"appliedFacets":{},"limit":20,"offset":0,"searchText":""}`. Successive pages substitute offsets of 20, 40, and so on. The frozen fixture in `tests/fixtures/ats-workday/frozen.json` records the first tuple and zero offset. Evidence for all three tuples is in `documentation/audits/slug-verification-2026-11-27.md`.
 
 ## Break and fix log
 
+- 2026-11-30: Added three ordered composite tuples and a paginated POST body. Fixture replay renders the frozen host, tenant, site, and offset offline.
 - 2026-11-29: Live shared-executor probe returned 20 records in one request from the NVIDIA tuple.
 - 2026-11-27: Live validation returned HTTP 422 with no `jobPostings` envelope. The endpoint needs a corrected tenant path and request shape.
 

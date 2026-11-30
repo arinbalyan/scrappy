@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Arin Balyan
-// Last modified: 2026-11-29
+// Last modified: 2026-11-30
 
 //! Scrape execution from selected manifests to emitted jobs.
 //! See documentation/006-architecture.md.
@@ -31,8 +31,8 @@ use crate::output::record::{
     Email, EmailSource, Job, JobInput, Provenance, SCHEMA_VERSION, from_record,
 };
 use crate::sources::adapter::{
-    TemplateValues, build_effective_request, build_request_url, effective_values, parse_response,
-    render,
+    EffectiveRequest, TemplateValues, build_effective_request, build_request_url, effective_values,
+    parse_response, render,
 };
 use crate::sources::manifest::{Manifest, Seed};
 use crate::sources::registry::Registry;
@@ -110,11 +110,9 @@ fn selected_seed(manifest: &Manifest) -> Option<&Seed> {
     manifest.seeds.first()
 }
 
-/// Effective request template used for policy decisions.
+/// Effective request template used for cursor decisions.
 fn effective_template(manifest: &Manifest) -> String {
-    selected_seed(manifest)
-        .and_then(|seed| seed.request.clone())
-        .unwrap_or_else(|| manifest.request.clone())
+    EffectiveRequest::new(manifest, selected_seed(manifest)).template
 }
 
 fn run_identifier(fetched_at: &str) -> String {
@@ -426,7 +424,8 @@ async fn run_source(
         return Ok(SourceOutcome::Jobs(Vec::new(), 0, report));
     }
     let strategy = pagination::parse(&manifest.pagination);
-    let strategy = if pagination::template_supports(&effective_template(manifest), &strategy)
+    let effective = EffectiveRequest::new(manifest, selected_seed(manifest));
+    let strategy = if pagination::effective_template_supports(&effective, &strategy)
         || matches!(
             strategy,
             Strategy::Cursor | Strategy::CursorUrl { .. } | Strategy::Fanout { .. }
@@ -474,7 +473,7 @@ async fn run_source(
         .await;
     }
     let mut records = Vec::new();
-    let mut seen_urls = HashSet::new();
+    let mut seen_requests = HashSet::new();
     let budget = manifest.request_budget.unwrap_or(25).max(1);
     let mut cancelled = input.cancel.receiver();
     for (index, page) in strategy.values().into_iter().enumerate() {
@@ -505,7 +504,8 @@ async fn run_source(
                 )
             },
         )?;
-        if !seen_urls.insert(request.url.clone()) {
+        let dedup_key = (request.url.clone(), request.body.clone());
+        if !seen_requests.insert(dedup_key) {
             "repeated_page".clone_into(&mut report.stop_reason);
             break;
         }
@@ -1537,6 +1537,77 @@ page = "1"
             ..RunInput::default()
         };
         let (jobs, summary) = run(&registry, &input, &PageFetcher)
+            .await
+            .expect("pipeline completed");
+        assert_eq!(jobs.len(), 2);
+        assert_eq!(summary.reports[0].pages, 2);
+        assert_eq!(summary.reports[0].requests, 2);
+    }
+
+    struct BodyPageFetcher;
+
+    impl Fetcher for BodyPageFetcher {
+        fn fetch(
+            &self,
+            request: &Request,
+        ) -> impl std::future::Future<Output = Result<Response, String>> + Send {
+            let body = if request
+                .body
+                .windows(br#""page":2"#.len())
+                .any(|part| part == br#""page":2"#)
+            {
+                br#"[{"title":"Two","company":"Acme","url":"https://example.test/2"}]"#.to_vec()
+            } else {
+                br#"[{"title":"One","company":"Acme","url":"https://example.test/1"}]"#.to_vec()
+            };
+            std::future::ready(Response::new(
+                request.url.clone(),
+                200,
+                BTreeMap::new(),
+                body,
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn seeded_body_placeholder_enables_pagination() {
+        let manifest = crate::sources::manifest::parse(
+            r#"
+version = 1
+id = "seeded-body-page"
+name = "Seeded body page"
+family = "ats"
+health = "working"
+request = "https://example.test/widgets"
+parser = "json"
+fetcher = "plain"
+pagination = "page:2"
+profile = "none"
+requires_js = false
+requests_per_minute = 30
+max_concurrency = 1
+robots = "allow"
+attribution = "Example"
+
+[[seeds]]
+id = "paged-body"
+host = "example.test"
+request = "https://{host}/widgets"
+
+[seeds.request_options]
+method = "post"
+body = '{{"page":{query:page}}}'
+"#,
+        )
+        .expect("manifest parsed");
+        let mut registry = Registry::new();
+        registry.insert(manifest);
+        let input = RunInput {
+            sources: vec!["seeded-body-page".to_owned()],
+            fetched_at: "2026-11-30T00:00:00Z".to_owned(),
+            ..RunInput::default()
+        };
+        let (jobs, summary) = run(&registry, &input, &BodyPageFetcher)
             .await
             .expect("pipeline completed");
         assert_eq!(jobs.len(), 2);

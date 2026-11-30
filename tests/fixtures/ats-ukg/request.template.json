@@ -1,8 +1,11 @@
 {
-  "method": "GET",
-  "url": "https://recruiting.ultipro.com/{slug}/OpportunitySearch",
+  "method": "POST",
+  "url": "https://{host}/{tenant}/JobBoard/{site}/JobBoardView/LoadSearchResults",
   "headers": {
-    "accept": "application/json"
-  }
+    "accept": "application/json",
+    "content-type": "application/json",
+    "user-agent": "Mozilla/5.0"
+  },
+  "body": "{{\"searchText\":\"\",\"page\":{query:page},\"category\":\"{facet:category}\"}}"
 }
 

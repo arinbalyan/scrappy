@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Arin Balyan
-// Last modified: 2026-11-27
+// Last modified: 2026-11-30
 
 //! Offline golden replays for the remaining public and seed-based sources.
 //!
@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use scrappy::config::secret::credential;
 use scrappy::fetching::Response;
-use scrappy::sources::adapter::{TemplateValues, build_request, parse_response};
+use scrappy::sources::adapter::{TemplateValues, build_effective_request, parse_response};
 use scrappy::sources::manifest::{Family, Health, parse};
 use serde_json::Value;
 
@@ -66,6 +66,10 @@ fn values(dir: &Path) -> TemplateValues {
             let value = value.as_str().expect("substitution is a string").to_owned();
             if name == "slug" {
                 result.slug = Some(value);
+            } else if name == "host" {
+                result.host = Some(value);
+            } else if let Some(facet) = name.strip_prefix("facet:") {
+                result.facets.insert(facet.to_owned(), value);
             } else {
                 result
                     .credentials
@@ -126,9 +130,30 @@ fn remaining_sources_replay_into_golden_records() {
         }
         let request = read_json(&dir.join("request.json"));
         let url = request["url"].as_str().expect("request has a url");
-        let built = build_request(&manifest, &values(&dir))
+        let built = build_effective_request(&manifest, manifest.seeds.first(), &values(&dir))
             .unwrap_or_else(|error| panic!("{id} build failed: {error}"));
         assert_eq!(built.url, url, "{id} adapter URL differs");
+        if id == "ats-phenom" {
+            let frozen = read_json(&dir.join("frozen.json"));
+            let substitutions = frozen
+                .get("substitutions")
+                .and_then(Value::as_object)
+                .expect("frozen substitutions are an object");
+            for (name, value) in substitutions {
+                let value = value.as_str().expect("substitution is a string");
+                let rendered = if name == "host" {
+                    built.url.clone()
+                } else if name.starts_with("facet:") {
+                    String::from_utf8(built.body.clone()).expect("utf8 body")
+                } else {
+                    continue;
+                };
+                assert!(
+                    rendered.contains(value),
+                    "{id} rendered request is missing {name}"
+                );
+            }
+        }
         for (name, value) in request["headers"]
             .as_object()
             .expect("request headers are an object")

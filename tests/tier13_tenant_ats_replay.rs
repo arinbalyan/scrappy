@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Arin Balyan
-// Last modified: 2026-11-27
+// Last modified: 2026-11-30
 
 //! Offline golden replay for tenant ATS API sources.
 //!
-//! Frozen responses are parsed through the real manifest adapters. The slug
-//! substitution and rendered request are checked before parsing. No network
+//! Frozen responses are parsed through the real manifest adapters. Composite
+//! seeds and their rendered requests are checked before parsing. No network
 //! access or credentials are involved.
 
 // Rust guideline compliant 2026-10-09
@@ -15,7 +15,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use scrappy::fetching::Response;
-use scrappy::sources::adapter::{TemplateValues, build_request, parse_response};
+use scrappy::sources::adapter::{TemplateValues, build_effective_request, parse_response};
 use scrappy::sources::manifest::{Family, Health, parse};
 use serde_json::Value;
 
@@ -88,6 +88,10 @@ fn canonical(value: &Value) -> Value {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "replay checks descriptors and goldens for six sources in one offline pass"
+)]
 fn tenant_ats_sources_replay_into_golden_records() {
     for (id, family, health) in SOURCES {
         let manifest_path = root()
@@ -106,18 +110,31 @@ fn tenant_ats_sources_replay_into_golden_records() {
         }
 
         let frozen = read_json(&dir.join("frozen.json"));
-        let slug = frozen["substitutions"]["slug"]
-            .as_str()
-            .expect("frozen substitutions have a slug");
-        let values = TemplateValues {
-            slug: Some(slug.to_owned()),
-            tenant: frozen["substitutions"]["tenant"]
-                .as_str()
-                .map(str::to_owned),
-            site: frozen["substitutions"]["site"].as_str().map(str::to_owned),
-            ..TemplateValues::default()
-        };
-        let built = build_request(&manifest, &values)
+        let substitutions = frozen
+            .get("substitutions")
+            .and_then(Value::as_object)
+            .expect("frozen substitutions are an object");
+        let mut values = TemplateValues::default();
+        for (name, value) in substitutions {
+            let value = value.as_str().expect("substitution is a string");
+            match name.as_str() {
+                "slug" => values.slug = Some(value.to_owned()),
+                "tenant" => values.tenant = Some(value.to_owned()),
+                "site" => values.site = Some(value.to_owned()),
+                "host" => values.host = Some(value.to_owned()),
+                name if name.starts_with("facet:") => {
+                    let facet = name.trim_start_matches("facet:").to_owned();
+                    values.facets.insert(facet, value.to_owned());
+                }
+                name if name.starts_with("query:") => {
+                    let key = name.trim_start_matches("query:").to_owned();
+                    values.query.insert(key, value.to_owned());
+                }
+                _ => panic!("unexpected frozen substitution {name}"),
+            }
+        }
+        let seed = manifest.seeds.first();
+        let built = build_effective_request(&manifest, seed, &values)
             .unwrap_or_else(|error| panic!("{id} build failed: {error}"));
         let request_json = read_json(&dir.join("request.json"));
         let template_json = read_json(&dir.join("request.template.json"));
@@ -144,6 +161,20 @@ fn tenant_ats_sources_replay_into_golden_records() {
                 built.headers.get(name).map(String::as_str),
                 Some(value.as_str().expect("header value is a string")),
                 "{id} header {name} differs"
+            );
+        }
+        for (name, value) in substitutions {
+            let value = value.as_str().expect("substitution is a string");
+            let rendered = match name.as_str() {
+                "host" | "tenant" | "site" => built.url.clone(),
+                name if name.starts_with("facet:") => {
+                    String::from_utf8(built.body.clone()).expect("utf8 body")
+                }
+                _ => continue,
+            };
+            assert!(
+                rendered.contains(value),
+                "{id} rendered request is missing {name}"
             );
         }
 

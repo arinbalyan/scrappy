@@ -16,6 +16,23 @@ attribution = "Phenom"
 slugs = ["example-co"]
 fixtures = ["ats-phenom"]
 
+[[seeds]]
+id = "employer-widget"
+host = "jobs.example-co.com"
+request = "https://{host}/widgets"
+
+[seeds.facets]
+department = "engineering"
+
+[seeds.request_options]
+method = "post"
+body = '{{"limit":25,"offset":0,"filters":{{"department":"{facet:department}"}}}}'
+
+[seeds.request_options.headers]
+content-type = "application/json"
+accept = "application/json"
+user-agent = "Mozilla/5.0"
+
 [request_options.headers]
 accept = "application/json"
 user-agent = "Mozilla/5.0"

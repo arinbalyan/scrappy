@@ -1,10 +1,10 @@
 {
   "method": "POST",
-  "url": "https://{slug}.wd5.myworkdayjobs.com/wday/cxs/{tenant}/{site}/jobs",
+  "url": "https://{host}/wday/cxs/{tenant}/{site}/jobs",
   "headers": {
     "content-type": "application/json",
     "accept": "application/json",
     "user-agent": "Mozilla/5.0"
   },
-  "body": "{{\"appliedFacets\":{{}},\"limit\":20,\"offset\":0,\"searchText\":\"\"}}"
+  "body": "{{\"appliedFacets\":{{}},\"limit\":20,\"offset\":{query:offset},\"searchText\":\"\"}}"
 }

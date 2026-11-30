@@ -6,7 +6,7 @@ health = "working"
 request = "https://{slug}.wd5.myworkdayjobs.com/wday/cxs/{tenant}/{site}/jobs"
 parser = "json"
 fetcher = "plain"
-pagination = "none"
+pagination = "offset:20:10"
 profile = "none"
 requires_js = false
 requests_per_minute = 30
@@ -17,6 +17,54 @@ slugs = ["nvidia"]
 tenant = "nvidia"
 site = "NVIDIAExternalCareerSite"
 fixtures = ["ats-workday"]
+
+[[seeds]]
+id = "nvidia-wd5"
+host = "nvidia.wd5.myworkdayjobs.com"
+tenant = "nvidia"
+site = "NVIDIAExternalCareerSite"
+request = "https://{host}/wday/cxs/{tenant}/{site}/jobs"
+
+[seeds.request_options]
+method = "post"
+body = '{{"appliedFacets":{{}},"limit":20,"offset":{query:offset},"searchText":""}}'
+
+[seeds.request_options.headers]
+content-type = "application/json"
+accept = "application/json"
+user-agent = "Mozilla/5.0"
+
+[[seeds]]
+id = "salesforce-wd12"
+host = "salesforce.wd12.myworkdayjobs.com"
+tenant = "salesforce"
+site = "External_Career_Site"
+request = "https://{host}/wday/cxs/{tenant}/{site}/jobs"
+
+[seeds.request_options]
+method = "post"
+body = '{{"appliedFacets":{{}},"limit":20,"offset":{query:offset},"searchText":""}}'
+
+[seeds.request_options.headers]
+content-type = "application/json"
+accept = "application/json"
+user-agent = "Mozilla/5.0"
+
+[[seeds]]
+id = "target-wd5"
+host = "target.wd5.myworkdayjobs.com"
+tenant = "target"
+site = "TargetCareers"
+request = "https://{host}/wday/cxs/{tenant}/{site}/jobs"
+
+[seeds.request_options]
+method = "post"
+body = '{{"appliedFacets":{{}},"limit":20,"offset":{query:offset},"searchText":""}}'
+
+[seeds.request_options.headers]
+content-type = "application/json"
+accept = "application/json"
+user-agent = "Mozilla/5.0"
 [field_aliases.url]
 names = ["url", "externalPath"]
 

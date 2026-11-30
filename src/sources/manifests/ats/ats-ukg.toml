@@ -6,7 +6,7 @@ health = "requires_slug"
 request = "https://recruiting.ultipro.com/{slug}/OpportunitySearch"
 parser = "json"
 fetcher = "plain"
-pagination = "none"
+pagination = "page:2"
 profile = "none"
 requires_js = false
 requests_per_minute = 30
@@ -15,6 +15,26 @@ robots = "allow public tenant board endpoints; skip access-controlled boards"
 attribution = "UKG"
 slugs = ["example-co"]
 fixtures = ["ats-ukg"]
+
+[[seeds]]
+id = "ultipro-public-board"
+host = "recruiting.ultipro.com"
+tenant = "QUE1003QSTX"
+site = "5dcfdc99-74ef-40c7-803a-1e5bd5fefa87"
+request = "https://{host}/{tenant}/JobBoard/{site}/JobBoardView/LoadSearchResults"
+
+[seeds.facets]
+category = "engineering"
+
+[seeds.request_options]
+method = "post"
+body = '{{"searchText":"","page":{query:page},"category":"{facet:category}"}}'
+
+[seeds.request_options.headers]
+content-type = "application/json"
+accept = "application/json"
+user-agent = "Mozilla/5.0"
+
 [field_aliases.url]
 names = ["applyUrl", "id"]
 
