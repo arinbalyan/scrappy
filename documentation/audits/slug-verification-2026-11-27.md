@@ -498,7 +498,7 @@ These are secondary to the probes. They were used to locate public tenants or co
 - [TalentLyft public API jobs](https://developers.talentlyft.com/public-api-reference/jobs) — vendor documentation, search result crawled about 2026-03, accessed 2026-11-27.
 - [Jobvite Job Feed API](https://careers.jobvite.com/careersite/job_feed_api.html) — vendor documentation, search result crawled about 2026-11-06, accessed 2026-11-27.
 - [Jobvite job-listings guide](https://cleanjobdata.com/articles/how-to-scrape-jobvite-job-listings) — published about 2026-11-06, accessed 2026-11-27.
-- [Trakstar public RSS feed notes](https://jobspipe.dev/sources/trakstar) — search result crawled about 2026-09, accessed 2026-11-27.
+- Trakstar public RSS feed notes (third-party documentation, accessed 2026-11-27).
 - [Whatfix careers listing](https://www.landed.jobs/companies/whatfix) — says `whatfix101.hire.trakstar.com/jobs`, search result crawled 2026-11-27.
 - [UKG job board guide](https://www.hirebase.org/ats/ukg) — search result crawled about 2026-11-23, accessed 2026-11-27.
 - [UKG tenant and board example](https://digital-health-jobs.com/companies/fierce-healthcare/job_posts/registration-page-no-job-details) — search result published about 2026-04, accessed 2026-11-27.

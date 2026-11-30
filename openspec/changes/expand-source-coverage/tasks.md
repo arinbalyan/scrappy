@@ -48,9 +48,9 @@ Every Rust task MUST load `.codex/skills/ms-rust/SKILL.md` and the applicable gu
 - [x] 7.3 Regenerate `documentation/005-status.md` from the registry; verify generated status matches every manifest state.
 ## 8. Integration verification
 
-- [ ] 8.1 Run `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo doc --no-deps`, and `cargo test --locked`; verify all pass with networking disabled.
-- [ ] 8.2 Run `openspec status --change expand-source-coverage` and `openspec validate expand-source-coverage --strict`; verify the change is ready for archive.
-- [ ] 8.3 Search the change and repository artifacts for reference project names or downstream product names; verify none appear in scrappy artifacts.
+- [x] 8.1 Run `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo doc --no-deps`, and `cargo test --locked`; verify all pass with networking disabled.
+- [x] 8.2 Run `openspec status --change expand-source-coverage` and `openspec validate expand-source-coverage --strict`; verify the change is ready for archive.
+- [x] 8.3 Search the change and repository artifacts for reference project names or downstream product names; verify none appear in scrappy artifacts.
 ## Workflow follow-up
 
 - Archive the change after the project review requirements are satisfied.
