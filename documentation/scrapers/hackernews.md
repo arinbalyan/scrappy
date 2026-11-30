@@ -21,6 +21,7 @@ Slugs: none
 - Item aliases map title, company, URL, and text onto normalized records.
 - Four story ids produce four frozen item payloads; one has no application URL and is skipped.
 - The two-stage flow is represented by frozen raw items and derived items, then replayed by the offline test.
+- This feed is a member of the central `@tech` source set. Its two-stage fanout is bounded by the effective result cap.
 
 ## Break and fix log
 

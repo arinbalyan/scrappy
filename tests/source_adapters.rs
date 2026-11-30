@@ -147,9 +147,6 @@ attribution = "Example"
 tenant = "legacy-tenant"
 site = "legacy-site"
 
-[query_defaults]
-page = "1"
-
 [request_options]
 method = "GET"
 
@@ -184,6 +181,7 @@ fn composite_values(seed: &Seed) -> TemplateValues {
     let manifest = composite();
     let values = TemplateValues {
         facets: BTreeMap::from([("team".to_owned(), "engineering".to_owned())]),
+        query: BTreeMap::from([("page".to_owned(), "1".to_owned())]),
         ..Default::default()
     };
     scrappy::sources::adapter::effective_values(&manifest, Some(seed), &values)
@@ -321,7 +319,11 @@ fn builds_request_with_slug_key_and_query_substitutions() {
 
 #[test]
 fn missing_required_substitution_is_an_error() {
-    let manifest = parse(TEMPLATED).expect("manifest parsed");
+    let manifest = parse(&TEMPLATED.replace(
+        "page={query:page}",
+        "term={query:term}&location={query:location}",
+    ))
+    .expect("manifest parsed");
     let substitutions = [
         Substitution::Slug("acme".to_owned()),
         Substitution::Key {
@@ -333,7 +335,7 @@ fn missing_required_substitution_is_an_error() {
     assert_eq!(
         error,
         AdapterError {
-            message: "missing query substitution for page".to_owned(),
+            message: "missing query substitution for term".to_owned(),
         }
     );
     assert!(!error.message.contains("top-secret"));

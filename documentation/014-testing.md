@@ -154,3 +154,17 @@ The 2026-11-29 probe used the shared pipeline executor. It covered 107 manifests
 `tests/cli_contract/audit.rs` covers the command with scripted and offline inputs. It checks help and shared flags, unknown-source rejection, a partial report with injected failures, the opt-in report path, and unchanged checkpoint state. The binary report-path case uses a custom manifest with a literal private address, so outbound validation rejects the target before any socket is opened. Every audit class in src/metrics/mod.rs is covered by a scripted outcome in that module's unit tests, and a sensitive-value case asserts that addresses, query values, credential-like tokens, raw headers, and failure text never reach JSON or text reports.
 
 Normal tests and CI stay offline. The live suites in `tests/live/` remain ignored and run only when an operator passes `--ignored` explicitly. Use `SCRAPPY_LIVE_ONLY` to bound source selection and the documented rate limits to bound traffic. A live audit is a separate manual action; it is not a CI dependency and never changes declared manifest health.
+
+## Incremental output verification
+
+- `tests/incremental_output.rs` drives two scripted sources through the engine
+  with no network. The fast source returns immediately and the slow source
+  waits on an in-process signal that the test releases only after the fast job
+  line is visible in the sink. The test checks that the early line is complete,
+  final, and unchanged after the slow source contributes a duplicate URL. It
+  also checks that emitted lines parse as NDJSON and that the returned jobs
+  match the sink.
+- `tests/bridge_contract/incremental.rs` checks that job output and structured
+  progress events use separate writers, that stdout contains only job NDJSON,
+  that an empty stream emits no lines, and that run help exposes no search or
+  per-source-result flags.

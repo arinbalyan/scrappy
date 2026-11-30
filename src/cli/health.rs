@@ -14,6 +14,7 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use crate::cli::{AuditArgs, diagnostic};
+use crate::config::query_intent;
 use crate::config::secret::SecretStore;
 use crate::config::{self, Config};
 use crate::engine::limits::ResultPolicy;
@@ -66,6 +67,7 @@ where
     let input = RunInput {
         sources: args.source.clone(),
         fetched_at: fetched_at.clone(),
+        query: query_intent::from_config(config),
         config: config.clone(),
         values,
         policy: ResultPolicy {
@@ -145,14 +147,13 @@ fn plain_fetcher(config: &Config) -> PlainFetcher {
 fn runtime_values(registry: &Registry, secrets: &SecretStore) -> BTreeMap<String, TemplateValues> {
     let mut values = BTreeMap::new();
     for manifest in registry.iter() {
-        let mut template = TemplateValues {
+        let template = TemplateValues {
             slug: manifest.slugs.first().cloned(),
             tenant: manifest.tenant.clone(),
             site: manifest.site.clone(),
             credentials: secrets.values(&manifest.credentials),
             ..TemplateValues::default()
         };
-        template.query.extend(manifest.query_defaults.clone());
         values.insert(manifest.id.clone(), template);
     }
     values

@@ -23,5 +23,8 @@ Slugs: none
 
 ## Break and fix log
 
+2026-11-30: Removed the manifest query defaults. The locale is a literal `en_US`
+request value; page and pagesize use central technical defaults. Keywords come
+from the resolved search intent.
 - 2026-11-26: Ported the affiliate API request with a named credential placeholder and a synthetic response. Samples in the fixture are not live credentials.
 

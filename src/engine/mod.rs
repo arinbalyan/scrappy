@@ -11,6 +11,7 @@
 pub mod attention;
 pub mod breaker;
 pub mod challenge;
+pub mod classification;
 pub mod contract;
 pub mod dedup;
 pub mod governor;

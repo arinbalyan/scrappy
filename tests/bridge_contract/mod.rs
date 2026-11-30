@@ -23,6 +23,8 @@ use scrappy::output::record::{
 use scrappy::output::writer::{self, Format};
 use scrappy::parsing::Record;
 
+mod incremental;
+
 struct CountingWriter {
     bytes: Vec<u8>,
     flushes: usize,

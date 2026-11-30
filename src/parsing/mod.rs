@@ -138,6 +138,39 @@ pub enum ApplyRoute {
     Unknown,
 }
 
+/// Workplace mode stated by a source or schema.org field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Workplace {
+    /// The source states a remote role.
+    Remote,
+    /// The source states an onsite role.
+    Onsite,
+    /// The source states a hybrid role.
+    Hybrid,
+    /// The source states no workplace mode.
+    #[default]
+    Unknown,
+}
+
+/// Read a workplace mode from a source-supplied text value.
+#[must_use]
+pub fn parse_workplace(value: Option<&str>) -> Option<Workplace> {
+    match value?
+        .trim()
+        .to_ascii_lowercase()
+        .replace(['-', '_'], " ")
+        .as_str()
+    {
+        "remote" | "telecommute" | "fully remote" | "work from home" | "wfh" => {
+            Some(Workplace::Remote)
+        }
+        "onsite" | "on site" | "in office" => Some(Workplace::Onsite),
+        "hybrid" => Some(Workplace::Hybrid),
+        _ => None,
+    }
+}
+
 /// Whether a host belongs to an applicant tracking system or job board.
 #[must_use]
 pub fn is_ats_or_job_board_host(host: &str) -> bool {
@@ -483,6 +516,8 @@ pub struct Record {
     pub industry: Option<String>,
     /// Remote flag when the source states it.
     pub is_remote: Option<bool>,
+    /// Workplace mode when the source states one.
+    pub workplace: Workplace,
 }
 
 impl Record {
@@ -526,6 +561,7 @@ impl Record {
             company_url: None,
             industry: None,
             is_remote: None,
+            workplace: Workplace::Unknown,
         })
     }
 
@@ -619,6 +655,13 @@ impl Record {
     #[must_use]
     pub fn with_is_remote(mut self, value: Option<bool>) -> Self {
         self.is_remote = value;
+        self
+    }
+
+    /// Attach the source-stated workplace mode.
+    #[must_use]
+    pub fn with_workplace(mut self, value: Workplace) -> Self {
+        self.workplace = value;
         self
     }
 

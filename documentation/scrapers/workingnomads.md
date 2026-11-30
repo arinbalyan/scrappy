@@ -19,6 +19,7 @@ Slugs: none
 - The payload is a top-level array of jobs.
 - Company and title use manifest aliases.
 - The frozen template uses a base URL substitution for a placeholder-free endpoint.
+- This feed is a member of the central `@tech` source set and emits up to the effective result cap.
 
 ## Break and fix log
 

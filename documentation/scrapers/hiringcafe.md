@@ -19,7 +19,7 @@ Slugs: none
 - The response is the homepage HTML with a __NEXT_DATA__ script; the parser extracts props.pageProps.ssrHits.
 - Title comes from job_information.title, with job_title_raw as the fallback.
 - Company comes from enriched_company_data.name and the normalized URL from apply_url.
-- The old scraper capped output at the requested count; the adapter emits every hit in the frozen payload.
+- The old scraper capped output at the requested count; the adapter emits every hit in the frozen payload subject to the effective result cap.
 - Hits with no title or no apply URL are discarded before normalization.
 
 ## Known quirks

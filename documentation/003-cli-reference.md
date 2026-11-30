@@ -38,6 +38,17 @@ Human-readable diagnostics are separate non-JSON stderr lines, so a consumer
 can distinguish them by attempting JSON parsing. stdout holds only the result
 in the requested format. `run --stdin-config` always emits NDJSON on stdout.
 
+In a streamed run, final job lines reach stdout as sources complete, so a
+consumer sees early results while slower sources are still running. Each line
+is written and flushed as one complete normalized job record after local
+classification, deduplication, email extraction, scoring, and source
+attribution. A duplicate URL contributed by a later source does not revise a
+line that was already emitted. Progress, statistics, challenges, and failures
+stay on stderr. An empty result produces no job lines and a terminal summary
+event. The run command has no search, location, or per-source-result flags;
+search intent and caps come from layered configuration or the stdin run-config
+document.
+
 Published exit codes are 0 for clean success, 1 for internal failure, 2 for
 invalid usage or configuration, 3 for partial success with per-source
 failures, 4 when challenges need attention, and 5 for cancellation. stdout

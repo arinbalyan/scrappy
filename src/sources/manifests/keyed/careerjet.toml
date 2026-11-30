@@ -3,7 +3,7 @@ id = "careerjet"
 name = "Careerjet"
 family = "keyed"
 health = "keyed"
-request = "https://public.api.careerjet.net/search?affid={key:careerjet_affid}&locale_code={query:locale_code}&keywords={query:keywords}&sort=date&page={query:page}&pagesize={query:pagesize}"
+request = "https://public.api.careerjet.net/search?affid={key:careerjet_affid}&locale_code=en_US&keywords={query:keywords}&sort=date&page={query:page}&pagesize={query:pagesize}"
 parser = "json"
 fetcher = "plain"
 pagination = "page:10"
@@ -29,9 +29,3 @@ names = ["description"]
 
 [parser_options]
 envelope = ["jobs"]
-
-[query_defaults]
-keywords = "engineer"
-locale_code = "en_US"
-page = "1"
-pagesize = "50"

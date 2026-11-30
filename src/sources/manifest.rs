@@ -26,6 +26,9 @@ pub const MAX_SEEDS: usize = 64;
 /// Maximum length of a seed value or provenance field.
 pub const MAX_SEED_VALUE_LENGTH: usize = 256;
 
+/// Absolute ceiling enforced by the engine for one source.
+pub const ABSOLUTE_RESULT_CEILING: usize = 1000;
+
 /// Adapter family that controls how a source is loaded and fetched.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -353,12 +356,12 @@ pub struct Manifest {
     /// Item URL template for bounded fanout.
     #[serde(default)]
     pub fanout_item: Option<String>,
-    /// Query substitutions used when the caller supplies none.
-    #[serde(default)]
-    pub query_defaults: BTreeMap<String, String>,
     /// Maximum requests per source run.
     #[serde(default)]
     pub request_budget: Option<usize>,
+    /// Maximum emitted records for one source run.
+    #[serde(default)]
+    pub result_ceiling: Option<usize>,
     /// Whether POST requests may be retried.
     #[serde(default)]
     pub retry_post: bool,
@@ -405,8 +408,8 @@ impl Default for Manifest {
             site: None,
             cursor_path: None,
             fanout_item: None,
-            query_defaults: BTreeMap::new(),
             request_budget: None,
+            result_ceiling: None,
             retry_post: false,
             fixtures: Vec::new(),
             seeds: Vec::new(),
@@ -420,13 +423,67 @@ impl Default for Manifest {
 ///
 /// # Errors
 /// Returns `ManifestError` for an unsupported version, a malformed document,
-/// an invalid identifier, or a missing required field.
+/// an invalid identifier, a missing required field, or a legacy query table.
 pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
+    if let Some(error) = legacy_query_defaults(text) {
+        return Err(error);
+    }
     let manifest: Manifest = toml::from_str(text).map_err(|error| ManifestError {
         message: format!("cannot parse manifest: {error}"),
     })?;
     validate(&manifest)?;
     Ok(manifest)
+}
+
+fn legacy_query_defaults(text: &str) -> Option<ManifestError> {
+    const QUERY_KEYS: &[&str] = &[
+        "keywords",
+        "term",
+        "terms",
+        "search",
+        "search_term",
+        "keyword",
+        "job_title",
+        "q",
+        "where",
+        "location",
+        "l",
+        "city",
+        "page",
+        "pageno",
+        "pn",
+        "offset",
+        "limit",
+        "pagesize",
+        "per_page",
+        "results_per_page",
+        "count",
+        "country",
+        "locale_code",
+        "cursor",
+    ];
+    let mut in_query_defaults = false;
+    let mut keys = Vec::new();
+    let mut id = "";
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_query_defaults = line == "[query_defaults]";
+        } else if let Some((name, value)) = line.split_once('=') {
+            let name = name.trim();
+            if name == "id" && !in_query_defaults {
+                id = value.trim().trim_matches('"');
+            } else if !keys.contains(&name) && (in_query_defaults || QUERY_KEYS.contains(&name)) {
+                keys.push(name);
+            }
+        }
+    }
+    (!keys.is_empty()).then(|| ManifestError {
+        message: format!(
+            "manifest {id} has legacy [query_defaults] keys: {}",
+            keys.join(", ")
+        ),
+    })
 }
 
 /// Validate a manifest after deserialization.
@@ -484,6 +541,14 @@ pub fn validate(manifest: &Manifest) -> Result<(), ManifestError> {
     if manifest.request_budget == Some(0) {
         return Err(ManifestError {
             message: format!("manifest {} has a zero request budget", manifest.id),
+        });
+    }
+    if manifest.result_ceiling == Some(0) {
+        return Err(ManifestError {
+            message: format!(
+                "manifest {} has an invalid result_ceiling; it must be positive",
+                manifest.id
+            ),
         });
     }
     let pagination = manifest.pagination.trim().to_ascii_lowercase();
@@ -933,6 +998,26 @@ fixtures = ["sample"]
         let text = format!("{VALID}\nunexpected = true\n");
         let error = parse(&text).unwrap_err();
         assert_ne!(error.message, "");
+    }
+
+    #[test]
+    fn rejects_legacy_query_defaults_with_id_and_keys() {
+        let text = format!("{VALID}\n[query_defaults]\npage = \"1\"\nterm = \"engineer\"\n");
+        let error = parse(&text).unwrap_err();
+        assert!(error.message.contains("sample"), "{}", error.message);
+        assert!(error.message.contains("page"), "{}", error.message);
+        assert!(error.message.contains("term"), "{}", error.message);
+        assert!(!error.message.contains("engineer"), "{}", error.message);
+    }
+
+    #[test]
+    fn rejects_bare_query_defaults_with_id_and_keys() {
+        let text = format!("{VALID}\nterm = \"engineer\"\npage = \"1\"\n");
+        let error = parse(&text).unwrap_err();
+        assert!(error.message.contains("sample"), "{}", error.message);
+        assert!(error.message.contains("term"), "{}", error.message);
+        assert!(error.message.contains("page"), "{}", error.message);
+        assert!(!error.message.contains("engineer"), "{}", error.message);
     }
 
     #[test]

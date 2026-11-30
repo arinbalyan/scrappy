@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Arin Balyan
-// Last modified: 2026-11-27
+// Last modified: 2026-11-30
 
 //! Runtime contract for streams, exit codes, and non-interactive input.
 //!
@@ -9,6 +9,7 @@
 
 // Rust guideline compliant 2026-10-09
 
+use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 
 use serde::de::DeserializeOwned;
@@ -72,6 +73,8 @@ pub struct SourceReport {
     pub skipped_invalid: usize,
     /// Records rejected as duplicates.
     pub skipped_duplicate: usize,
+    /// Records rejected by local classification.
+    pub skipped_classification: usize,
     /// Response bytes read.
     pub bytes: usize,
     /// Wall time spent on this source.
@@ -92,6 +95,23 @@ pub fn write_event(out: &mut impl Write, event: &ProgressEvent) -> io::Result<()
     out.write_all(line.as_bytes())?;
     out.write_all(b"\n")?;
     out.flush()
+}
+
+/// Sanitized classification counters for one source.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct ClassificationEvent {
+    /// Event discriminator.
+    pub event: &'static str,
+    /// Source associated with the counters.
+    pub source_id: String,
+    /// Number of records rejected by local classification.
+    pub rejected: usize,
+    /// Number of accepted records with a named tech family.
+    pub family_counts: BTreeMap<String, usize>,
+    /// Number of accepted records per workplace mode.
+    pub workplace_counts: BTreeMap<String, usize>,
+    /// Number of accepted records per eligibility axis.
+    pub eligibility_counts: BTreeMap<String, usize>,
 }
 
 /// Read and validate one JSON run-config document from stdin.

@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use super::bounded::{BoundedRecords, limit_record_fields, parse_value, response_text};
 use super::json::{alias_field, nested, record_from_aliases_with_default};
-use super::{ParseLimits, Parser, Record, classify_apply_route, normalize_posted_time};
+use super::{ParseLimits, Parser, Record, Workplace, classify_apply_route, normalize_posted_time};
 use crate::fetching::Response;
 
 /// Parser for JSON-LD posting blocks embedded in HTML or JSON.
@@ -218,6 +218,7 @@ fn posting_record(
         .is_some_and(|value| value.eq_ignore_ascii_case("TELECOMMUTE"))
     {
         record.is_remote = Some(true);
+        record.workplace = Workplace::Remote;
     }
     Some(record)
 }

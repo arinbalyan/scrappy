@@ -30,7 +30,7 @@ pub const USER_AGENT: &str = "scrappy/0.1 (+https://github.com/arinbalyan/scrapp
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Validated HTTP request used by every fetcher.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Request {
     /// Absolute HTTP or HTTPS URL.
     pub url: String,
@@ -42,6 +42,19 @@ pub struct Request {
     pub body: Vec<u8>,
     /// Request timeout.
     pub timeout: Duration,
+}
+
+impl std::fmt::Debug for Request {
+    /// Format a request without header values or body content.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Request")
+            .field("url", &self.url)
+            .field("method", &self.method)
+            .field("headers", &self.headers.keys().collect::<Vec<_>>())
+            .field("body_bytes", &self.body.len())
+            .field("timeout", &self.timeout)
+            .finish()
+    }
 }
 
 impl Request {
@@ -243,5 +256,18 @@ mod tests {
                 .unwrap_err()
                 .contains("request body exceeds")
         );
+    }
+
+    #[test]
+    fn debug_output_omits_header_values_and_body() {
+        let request = Request::with_method("https://example.test/jobs", "POST")
+            .expect("valid request")
+            .with_header("x-api-key", "secret-value")
+            .expect("valid header")
+            .with_body(br#"{"token":"secret-value"}"#.to_vec())
+            .expect("bounded body");
+        let rendered = format!("{request:?}");
+        assert!(rendered.contains("x-api-key"));
+        assert!(!rendered.contains("secret-value"), "{rendered}");
     }
 }

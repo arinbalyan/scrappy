@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Arin Balyan
-// Last modified: 2026-11-27
+// Last modified: 2026-11-30
 
 //! Typed configuration and layered resolution.
 //!
@@ -18,6 +18,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub mod file;
+pub mod query_intent;
 pub mod secret;
 pub mod validation;
 
@@ -55,6 +56,11 @@ pub const CONFIG_SCHEMA: &[FieldInfo] = &[
     FieldInfo {
         name: "sources",
         kind: "string or array",
+        default: "none",
+    },
+    FieldInfo {
+        name: "max_results",
+        kind: "integer",
         default: "none",
     },
     FieldInfo {
@@ -199,6 +205,8 @@ pub struct Config {
     pub search: Option<OneOrMany<String>>,
     /// Source identifiers selected for a run.
     pub sources: Option<OneOrMany<String>>,
+    /// Global result ceiling for one run.
+    pub max_results: Option<usize>,
     /// Output format name.
     pub format: Option<String>,
     /// Per-source rate map in requests per minute.
@@ -296,6 +304,7 @@ fn merge_environment(merged: &mut BTreeMap<String, serde_json::Value>) -> Result
     for field in [
         "search",
         "sources",
+        "max_results",
         "format",
         "rates",
         "concurrency",
@@ -319,6 +328,7 @@ fn merge_environment(merged: &mut BTreeMap<String, serde_json::Value>) -> Result
         } else if field == "concurrency"
             || field == "timeout"
             || field == "memory_mb"
+            || field == "max_results"
             || field == "hours_old"
         {
             raw.parse::<u64>()

@@ -33,6 +33,3 @@ names = ["jobAd.sections.jobDescription.text"]
 
 [parser_options]
 envelope = ["content"]
-
-[query_defaults]
-limit = "100"

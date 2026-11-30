@@ -16,6 +16,7 @@ Attribution: RemoteOK
 
 - The first array element is metadata and has no job fields.
 - Timestamps are UTC with an explicit zone marker.
+- This feed is a member of the central `@tech` source set and emits up to the effective result cap.
 
 ## Break and fix log
 

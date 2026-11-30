@@ -1,7 +1,7 @@
 {
   "fetched_at": "2026-11-26T00:00:00Z",
   "substitutions": {
-    "country": "gb",
+    "country": "us",
     "page": "1",
     "results_per_page": "2",
     "adzuna_app_id": "sample-app-id",

@@ -192,6 +192,7 @@ pub fn record_from_aliases_with_url(
             .with_company_url(extra.company_url)
             .with_industry(extra.industry)
             .with_is_remote(extra.is_remote)
+            .with_workplace(extra.workplace.unwrap_or_default())
     })
 }
 
@@ -208,6 +209,7 @@ struct ExtraFields {
     company_url: Option<String>,
     industry: Option<String>,
     is_remote: Option<bool>,
+    workplace: Option<crate::parsing::Workplace>,
 }
 
 fn read_field(
@@ -346,6 +348,19 @@ fn extra_fields(
             &["industry", "company.industry", "category"],
         ),
         is_remote: bool_field(object, aliases, &["is_remote", "isRemote", "remote"]),
+        workplace: read_field(
+            object,
+            aliases,
+            "workplace",
+            &[
+                "workplaceType",
+                "workplace_type",
+                "jobLocationType",
+                "telecommute",
+            ],
+        )
+        .as_deref()
+        .and_then(|value| crate::parsing::parse_workplace(Some(value))),
     }
 }
 

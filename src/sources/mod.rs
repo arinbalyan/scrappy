@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Arin Balyan
-// Last modified: 2026-11-27
+// Last modified: 2026-11-30
 
 //! Source registry and manifests.
 //!
@@ -13,5 +13,6 @@ pub mod custom;
 pub mod manifest;
 pub mod manifests;
 pub mod registry;
+pub mod sets;
 pub mod status;
 pub mod status_doc;
